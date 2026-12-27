@@ -1,0 +1,221 @@
+{
+  "entities": {
+    "QuoteImageRef": {
+      "title": "QuoteImageRef",
+      "description": "Validated metadata reference to an uploaded carpet image stored in secure server file storage (never raw base64).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Opaque UUID filename with validated extension.",
+          "pattern": "^[a-f0-9-]{36}\\.(jpg|png|webp)$",
+          "minLength": 40,
+          "maxLength": 41
+        },
+        "url": {
+          "type": "string",
+          "description": "Protected backend route for authorized admin retrieval.",
+          "pattern": "^/api/quote-images/[a-f0-9-]{36}\\.(jpg|png|webp)$",
+          "minLength": 57,
+          "maxLength": 58
+        },
+        "fileName": {
+          "type": "string",
+          "description": "Sanitized original filename for display.",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "mimeType": {
+          "type": "string",
+          "description": "Verified MIME type matching magic bytes.",
+          "enum": ["image/jpeg", "image/png", "image/webp"]
+        },
+        "sizeBytes": {
+          "type": "integer",
+          "description": "Binary file size in bytes (max 5 MB).",
+          "minimum": 1,
+          "maximum": 5242880
+        }
+      },
+      "required": ["id", "url", "fileName", "mimeType", "sizeBytes"],
+      "additionalProperties": false
+    },
+    "QuoteRequest": {
+      "title": "QuoteRequest",
+      "description": "Customer carpet price inquiry submitted via Request a Quote and accessible exclusively to authorized ARIA CARPET administrators.",
+      "type": "object",
+      "properties": {
+        "inquiryCode": {
+          "type": "string",
+          "description": "Human-readable unique inquiry reference code.",
+          "pattern": "^AC-[0-9]{8}-[A-Z0-9]{6}$",
+          "minLength": 18,
+          "maxLength": 18
+        },
+        "firstName": {
+          "type": "string",
+          "description": "Customer first name.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "lastName": {
+          "type": "string",
+          "description": "Customer last name.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "phoneNumber": {
+          "type": "string",
+          "description": "Customer contact phone number.",
+          "minLength": 5,
+          "maxLength": 40
+        },
+        "country": {
+          "type": "string",
+          "description": "Customer country (optional).",
+          "minLength": 0,
+          "maxLength": 100
+        },
+        "preferredContactMethod": {
+          "type": "string",
+          "description": "Preferred contact channel (optional).",
+          "enum": ["", "phone", "telegram", "whatsapp", "email"]
+        },
+        "carpetNameOrDesign": {
+          "type": "string",
+          "description": "Carpet name or design pattern (optional).",
+          "minLength": 0,
+          "maxLength": 160
+        },
+        "carpetType": {
+          "type": "string",
+          "description": "Carpet type/category (optional).",
+          "minLength": 0,
+          "maxLength": 100
+        },
+        "dimensions": {
+          "type": "string",
+          "description": "Requested dimensions or size (optional).",
+          "minLength": 0,
+          "maxLength": 100
+        },
+        "material": {
+          "type": "string",
+          "description": "Preferred carpet material (optional).",
+          "minLength": 0,
+          "maxLength": 100
+        },
+        "preferredQuantity": {
+          "type": "string",
+          "description": "Requested quantity (optional).",
+          "minLength": 0,
+          "maxLength": 40
+        },
+        "additionalDetails": {
+          "type": "string",
+          "description": "Additional customer notes (optional).",
+          "minLength": 0,
+          "maxLength": 2000
+        },
+        "images": {
+          "type": "array",
+          "description": "One to six validated carpet image references stored outside Firestore.",
+          "minItems": 1,
+          "maxItems": 6,
+          "items": {
+            "$ref": "#/entities/QuoteImageRef"
+          }
+        },
+        "status": {
+          "type": "string",
+          "description": "Workflow state of the quote inquiry.",
+          "enum": ["new", "under_review", "quoted", "completed", "rejected"]
+        },
+        "adminNotes": {
+          "type": "string",
+          "description": "Private internal administrative notes.",
+          "minLength": 0,
+          "maxLength": 3000
+        },
+        "locale": {
+          "type": "string",
+          "description": "Language used when submitting the inquiry.",
+          "enum": ["fa", "en", "ar"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-assigned submission timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-assigned last modification timestamp."
+        }
+      },
+      "required": [
+        "inquiryCode",
+        "firstName",
+        "lastName",
+        "phoneNumber",
+        "country",
+        "preferredContactMethod",
+        "carpetNameOrDesign",
+        "carpetType",
+        "dimensions",
+        "material",
+        "preferredQuantity",
+        "additionalDetails",
+        "images",
+        "status",
+        "adminNotes",
+        "locale",
+        "createdAt",
+        "updatedAt"
+      ],
+      "additionalProperties": false
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized ARIA CARPET administrator profile granting dashboard access.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["email", "displayName", "role", "createdAt"],
+      "additionalProperties": false
+    }
+  },
+  "firestore": {
+    "/quoteRequests/{requestId}": {
+      "schema": {
+        "$ref": "#/entities/QuoteRequest"
+      },
+      "description": "Public write-only creation with strict schema/size/status checks; strictly admin-only read, list, update, and delete."
+    },
+    "/admins/{adminId}": {
+      "schema": {
+        "$ref": "#/entities/AdminUser"
+      },
+      "description": "Authorized administrator registry. Readable only by the matching signed-in user or an existing admin; writable only by existing admins."
+    }
+  }
+}

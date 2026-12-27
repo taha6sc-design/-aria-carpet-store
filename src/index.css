@@ -1,0 +1,224 @@
+@import "tailwindcss";
+
+@theme {
+  /* Brand Palette — Obsidian, Alabaster & Brushed Bronze (<10% Accent) */
+  --color-obsidian: #080808;
+  --color-obsidian-soft: #111111;
+  --color-obsidian-border: #232325;
+  --color-alabaster: #F6F5F1;
+  --color-alabaster-pure: #FAF9F6;
+  --color-limestone: #ECE9E2;
+  --color-stone-border: #D9D5CC;
+  --color-ink: #141413;
+  --color-ink-muted: #58554F;
+  --color-ivory: #F5F3EE;
+  --color-ivory-muted: #B6B1A8;
+  --color-bronze: #9C815D;
+  --color-bronze-deep: #7B6343;
+
+  /* Script-Matched Typography Stacks with Graceful Offline Fallbacks */
+  --font-display-rtl: "Amiri", "Traditional Arabic", "Geeza Pro", "Times New Roman", Georgia, serif;
+  --font-body-rtl: "Vazirmatn", "Tahoma", "Segoe UI", "Helvetica Neue", system-ui, -apple-system, sans-serif;
+  --font-display-ltr: "Cormorant Garamond", "Palatino Linotype", "Book Antiqua", Georgia, serif;
+  --font-body-ltr: "Plus Jakarta Sans", "Segoe UI", "Helvetica Neue", system-ui, -apple-system, sans-serif;
+  --font-mono-data: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* Spacing & Motion */
+  --ease-editorial: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    background-color: var(--color-obsidian);
+    color: var(--color-ivory);
+  }
+
+  html[dir="rtl"] body {
+    font-family: var(--font-body-rtl);
+  }
+
+  html[dir="ltr"] body {
+    font-family: var(--font-body-ltr);
+  }
+
+  .font-display {
+    text-wrap: balance;
+  }
+
+  html[dir="rtl"] .font-display {
+    font-family: var(--font-display-rtl);
+    letter-spacing: 0;
+  }
+
+  html[dir="ltr"] .font-display {
+    font-family: var(--font-display-ltr);
+    letter-spacing: -0.015em;
+  }
+
+  .font-wordmark {
+    font-family: var(--font-body-ltr);
+    letter-spacing: 0.24em;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-bronze);
+    outline-offset: 2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+/*
+ * Persian-only typographic enrichment (leaves English `en` and Arabic `ar` untouched).
+ * Uses the existing calligraphic display family's real Bold (700) glyph weight plus
+ * subtle ink reinforcement and stronger contrast across light and dark surfaces.
+ */
+html[lang="fa"] .font-display {
+  font-family: var(--font-display-rtl);
+  font-weight: 700;
+  font-optical-sizing: auto;
+  font-synthesis-weight: none;
+  letter-spacing: 0;
+  -webkit-font-smoothing: subpixel-antialiased;
+}
+
+/* Light surfaces: deeper obsidian ink + whisper-subtle stroke richness */
+html[lang="fa"] #collections .font-display,
+html[lang="fa"] #craftsmanship .font-display,
+html[lang="fa"] #contact .font-display,
+html[lang="fa"] #admin .font-display,
+html[lang="fa"] #featured-shop .font-display,
+html[lang="fa"] #shop-page .font-display,
+html[lang="fa"] #product-detail .font-display,
+html[lang="fa"] #cart-page .font-display,
+html[lang="fa"] #checkout-page .font-display,
+html[lang="fa"] #orders-page .font-display,
+html[lang="fa"] #track-page .font-display,
+html[lang="fa"] #wishlist-page .font-display,
+html[lang="fa"] #account-page .font-display,
+html[lang="fa"] #about-page .font-display,
+html[lang="fa"] [role="dialog"].bg-\[\#FAF9F6\] .font-display {
+  color: #090908;
+  text-shadow: 0 0 0.35px rgba(9, 9, 8, 0.28);
+}
+
+html[lang="fa"] #collections .font-display button:hover,
+html[lang="fa"] #collections h3 button:hover {
+  color: #634E32;
+}
+
+/* Dark surfaces: brighter crisp ivory ink + gentle edge grounding */
+html[lang="fa"] #top .font-display,
+html[lang="fa"] #quote .font-display,
+html[lang="fa"] #house .font-display {
+  color: #FCFBF7;
+  text-shadow: 0 0 0.4px rgba(252, 251, 247, 0.32), 0 1px 2px rgba(0, 0, 0, 0.42);
+}
+
+/* Persian navigation labels (header + mobile drawer) */
+html[lang="fa"] header nav a {
+  font-weight: 500;
+  color: #EFECE5;
+}
+
+html[lang="fa"] header nav a:hover {
+  color: #FFFFFF;
+}
+
+html[lang="fa"] #mobile-navigation-drawer nav a {
+  font-weight: 500;
+  color: #F4F1EA;
+}
+
+/* Persian labels, captions, and thumbnail markers on light surfaces */
+html[lang="fa"] #collections .text-\[\#6B655B\],
+html[lang="fa"] #craftsmanship .text-\[\#6B655B\],
+html[lang="fa"] #contact .text-\[\#6B655B\],
+html[lang="fa"] [role="dialog"].bg-\[\#FAF9F6\] .text-\[\#6B655B\] {
+  color: #46413A;
+  font-weight: 500;
+}
+
+html[lang="fa"] #collections .text-\[\#55514B\],
+html[lang="fa"] #collections .text-\[\#58554F\],
+html[lang="fa"] #craftsmanship .text-\[\#58554F\],
+html[lang="fa"] #craftsmanship .text-\[\#4F4B44\],
+html[lang="fa"] #contact .text-\[\#58554F\],
+html[lang="fa"] #contact .text-\[\#55514B\],
+html[lang="fa"] [role="dialog"].bg-\[\#FAF9F6\] .text-\[\#524E47\] {
+  color: #34312C;
+}
+
+html[lang="fa"] #collections .text-\[\#4F4940\],
+html[lang="fa"] #collections .text-\[\#4A433A\],
+html[lang="fa"] #craftsmanship .text-\[\#4F4940\],
+html[lang="fa"] #craftsmanship .text-\[\#4A433A\],
+html[lang="fa"] [role="dialog"].bg-\[\#FAF9F6\] .text-\[\#4F4940\],
+html[lang="fa"] [role="dialog"].bg-\[\#FAF9F6\] .text-\[\#4A433A\] {
+  color: #24211D;
+  font-weight: 500;
+}
+
+html[lang="fa"] #collections .text-\[\#7A7368\],
+html[lang="fa"] #collections .text-\[\#736B5F\],
+html[lang="fa"] #craftsmanship .text-\[\#7A7368\],
+html[lang="fa"] #craftsmanship .text-\[\#736B5F\] {
+  color: #4B453D;
+  font-weight: 500;
+}
+
+html[lang="fa"] #collections [role="tab"]:not([aria-selected="true"]) {
+  color: #38342E;
+}
+
+html[lang="fa"] #collections .text-\[\#141413\],
+html[lang="fa"] #contact .text-\[\#141413\] {
+  color: #0B0B0A;
+}
+
+/* Persian labels, captions, and thumbnail markers on dark surfaces */
+html[lang="fa"] #top .text-\[\#C8C3B9\],
+html[lang="fa"] #top .text-\[\#B6B1A8\],
+html[lang="fa"] #top .text-\[\#C8C2B8\],
+html[lang="fa"] #house .text-\[\#B6B1A8\] {
+  color: #E2DDD4;
+}
+
+html[lang="fa"] #collections .text-\[\#CFC9BF\],
+html[lang="fa"] #collections .text-\[\#D3CBC0\],
+html[lang="fa"] #craftsmanship .text-\[\#CFC9BF\],
+html[lang="fa"] #craftsmanship .text-\[\#D3CBC0\],
+html[lang="fa"] [role="dialog"].bg-\[\#FAF9F6\] .text-\[\#CFC9BF\],
+html[lang="fa"] [role="dialog"].bg-\[\#FAF9F6\] .text-\[\#D3CBC0\] {
+  color: #F2EEE7;
+  font-weight: 500;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+}
+
+html[lang="fa"] #collections .text-\[\#8F897F\],
+html[lang="fa"] #collections .text-\[\#969087\],
+html[lang="fa"] #collections .text-\[\#9C9488\],
+html[lang="fa"] #craftsmanship .text-\[\#8F897F\],
+html[lang="fa"] #craftsmanship .text-\[\#969087\],
+html[lang="fa"] #craftsmanship .text-\[\#9C9488\] {
+  color: #CFC9BE;
+  font-weight: 500;
+}
+

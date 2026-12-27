@@ -1,0 +1,182 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // =========================================================================
+    // Helper Functions
+    // =========================================================================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.matches('^[A-Za-z0-9_-]{8,128}$');
+    }
+
+    function isPrimaryAdminEmail() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == 'taha6sc@gmail.com';
+    }
+
+    function isAdmin() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && (
+          request.auth.token.email == 'taha6sc@gmail.com'
+          || exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        );
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidImageRef(img) {
+      return img is map
+        && img.keys().hasAll(['id', 'url', 'fileName', 'mimeType', 'sizeBytes'])
+        && img.keys().hasOnly(['id', 'url', 'fileName', 'mimeType', 'sizeBytes'])
+        && img.id is string
+        && img.id.matches('^[a-f0-9-]{36}\\.(jpg|png|webp)$')
+        && img.url is string
+        && img.url == '/api/quote-images/' + img.id
+        && isValidString(img.fileName, 1, 200)
+        && img.mimeType in ['image/jpeg', 'image/png', 'image/webp']
+        && img.sizeBytes is int
+        && img.sizeBytes >= 1
+        && img.sizeBytes <= 5242880;
+    }
+
+    function allImageRefsValid(images) {
+      return images is list
+        && images.size() >= 1
+        && images.size() <= 6
+        && isValidImageRef(images[0])
+        && (images.size() < 2 || isValidImageRef(images[1]))
+        && (images.size() < 3 || isValidImageRef(images[2]))
+        && (images.size() < 4 || isValidImageRef(images[3]))
+        && (images.size() < 5 || isValidImageRef(images[4]))
+        && (images.size() < 6 || isValidImageRef(images[5]));
+    }
+
+    function isValidQuoteRequest(data) {
+      return data.keys().hasAll([
+          'inquiryCode',
+          'firstName',
+          'lastName',
+          'phoneNumber',
+          'country',
+          'preferredContactMethod',
+          'carpetNameOrDesign',
+          'carpetType',
+          'dimensions',
+          'material',
+          'preferredQuantity',
+          'additionalDetails',
+          'images',
+          'status',
+          'adminNotes',
+          'locale',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'inquiryCode',
+          'firstName',
+          'lastName',
+          'phoneNumber',
+          'country',
+          'preferredContactMethod',
+          'carpetNameOrDesign',
+          'carpetType',
+          'dimensions',
+          'material',
+          'preferredQuantity',
+          'additionalDetails',
+          'images',
+          'status',
+          'adminNotes',
+          'locale',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.inquiryCode is string
+        && data.inquiryCode.matches('^AC-[0-9]{8}-[A-Z0-9]{6}$')
+        && isValidString(data.firstName, 1, 100)
+        && isValidString(data.lastName, 1, 100)
+        && isValidString(data.phoneNumber, 5, 40)
+        && isValidString(data.country, 0, 100)
+        && data.preferredContactMethod in ['', 'phone', 'telegram', 'whatsapp', 'email']
+        && isValidString(data.carpetNameOrDesign, 0, 160)
+        && isValidString(data.carpetType, 0, 100)
+        && isValidString(data.dimensions, 0, 100)
+        && isValidString(data.material, 0, 100)
+        && isValidString(data.preferredQuantity, 0, 40)
+        && isValidString(data.additionalDetails, 0, 2000)
+        && allImageRefsValid(data.images)
+        && data.status in ['new', 'under_review', 'quoted', 'completed', 'rejected']
+        && isValidString(data.adminNotes, 0, 3000)
+        && data.locale in ['fa', 'en', 'ar']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminUser(data) {
+      return data.keys().hasAll(['email', 'displayName', 'role', 'createdAt'])
+        && data.keys().hasOnly(['email', 'displayName', 'role', 'createdAt'])
+        && isValidString(data.email, 3, 200)
+        && isValidString(data.displayName, 0, 120)
+        && data.role == 'admin'
+        && data.createdAt is timestamp;
+    }
+
+    // =========================================================================
+    // Collections
+    // =========================================================================
+    match /quoteRequests/{requestId} {
+      // Public visitors may submit a new quote request ONLY with valid schema,
+      // initial status == 'new', empty adminNotes, and server timestamps.
+      allow create: if isValidId(requestId)
+        && isValidQuoteRequest(incoming())
+        && incoming().status == 'new'
+        && incoming().adminNotes == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      // Strictly admin-only read, list, update, and delete.
+      allow get, list: if isAdmin();
+
+      allow update: if isAdmin()
+        && isValidQuoteRequest(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNotes', 'updatedAt'])
+        && incoming().createdAt == existing().createdAt
+        && incoming().inquiryCode == existing().inquiryCode
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isAdmin();
+    }
+
+    match /admins/{adminId} {
+      // Allow a signed-in user to check their own admin document, or an admin to read/list all.
+      allow get: if isSignedIn() && (request.auth.uid == adminId || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isPrimaryAdminEmail()
+        && isValidId(adminId)
+        && isValidAdminUser(incoming());
+      allow delete: if isPrimaryAdminEmail() && adminId != request.auth.uid;
+    }
+
+    // Default deny everything else
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
