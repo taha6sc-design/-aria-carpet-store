@@ -277,6 +277,21 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const submitDemoOrder = useCallback(
     async (input: Omit<SubmitOrderInput, 'cartItems' | 'customerId'>) => {
       if (!user) throw new Error('AUTH_REQUIRED');
+      const savedProfile = await customersService.saveProfile(
+        {
+          id: user.uid,
+          firstName: input.customerFirstName.trim(),
+          lastName: input.customerLastName.trim(),
+          phoneNumber: input.phoneNumber.trim(),
+          email: input.email.trim() || user.email || '',
+          country: input.country.trim(),
+          city: input.city.trim(),
+          address: input.deliveryAddress.trim(),
+          updatedAt: new Date().toISOString(),
+        },
+        user.uid
+      );
+      setProfile({ ...savedProfile, role: isAdmin ? 'admin' : 'customer' });
       const created = await ordersService.createOrderRequest({
         ...input,
         customerId: user.uid,
