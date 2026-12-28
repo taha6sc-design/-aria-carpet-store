@@ -66,22 +66,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [wishlist, setWishlist] = useState<WishlistItem[]>(() => wishlistService.load());
   const [orders, setOrders] = useState<Order[]>([]);
-  const [profile, setProfile] = useState<Profile>(() => {
-    const saved = customersService.loadProfile(null);
-    return (
-      saved ?? {
-        id: 'guest',
-        firstName: '',
-        lastName: '',
-        phoneNumber: '',
-        email: '',
-        country: '',
-        city: '',
-        address: '',
-        role: 'customer',
-        updatedAt: '',
-      }
-    );
+  const [profile, setProfile] = useState<Profile>({
+    id: 'guest',
+    firstName: '',
+    lastName: '',
+    phoneNumber: '',
+    email: '',
+    country: '',
+    city: '',
+    address: '',
+    role: 'customer',
+    updatedAt: '',
   });
 
   useEffect(() => {
