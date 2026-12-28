@@ -193,7 +193,7 @@ export function CheckoutPage() {
           <div>
             <p className="font-semibold text-[#141413]">{st.checkout.noPaymentNoticeTitle}</p>
             <p className="mt-1 leading-[1.75]">{st.checkout.noPaymentNoticeBody}</p>
-            <p className="mt-2 leading-[1.75]">{user ? 'با ثبت سفارش، درخواست در حساب کاربری شما ذخیره می‌شود.' : 'برای ثبت و مشاهده دائمی سفارش، ابتدا با حساب Google وارد شوید.'}</p>
+            <p className="mt-2 leading-[1.75]">{user ? st.account.profileNote : st.account.signedOutNote}</p>
           </div>
         </div>
 
@@ -422,7 +422,7 @@ export function CheckoutPage() {
               >
                 {submitting && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
                 <span>
-                  {submitting ? st.checkout.submittingLabel : !user ? 'ورود با Google و ثبت سفارش' : st.checkout.submitOrderLabel}
+                  {submitting ? st.checkout.submittingLabel : !user ? st.account.signInWithGoogleLabel : st.checkout.submitOrderLabel}
                 </span>
               </button>
 
