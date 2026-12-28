@@ -50,12 +50,12 @@ interface StoreContextValue {
   moveWishlistToCart: (productId: string) => { ok: boolean; reason?: string };
 
   orders: Order[];
-  submitDemoOrder: (input: Omit<SubmitOrderInput, 'cartItems' | 'customerId'>) => Promise<Order>;
+  submitOrder: (input: Omit<SubmitOrderInput, 'cartItems' | 'customerId'>) => Promise<Order>;
   findOrderByReference: (referenceNumber: string) => Order | null;
-  updateDemoOrderStatus: (orderId: string, status: OrderStatus) => void;
+  updateOrderStatus: (orderId: string, status: OrderStatus) => Promise<void>;
 
   profile: Profile;
-  saveProfile: (next: Omit<Profile, 'id' | 'updatedAt' | 'role'>) => void;
+  saveProfile: (next: Omit<Profile, 'id' | 'updatedAt' | 'role'>) => Promise<void>;
 }
 
 const StoreContext = createContext<StoreContextValue | null>(null);
@@ -65,7 +65,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [rawCart, setRawCart] = useState<CartItem[]>(() => cartService.load());
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [wishlist, setWishlist] = useState<WishlistItem[]>(() => wishlistService.load());
-  const [orders, setOrders] = useState<Order[]>(() => ordersService.loadAll());
+  const [orders, setOrders] = useState<Order[]>([]);
   const [profile, setProfile] = useState<Profile>(() => {
     const saved = customersService.loadProfile(null);
     return (
@@ -93,28 +93,52 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, [wishlist]);
 
   useEffect(() => {
-    const saved = customersService.loadProfile(user?.uid ?? null);
-    if (saved) {
+    let active = true;
+    if (!user) {
+      setOrders([]);
       setProfile({
-        ...saved,
-        email: saved.email || user?.email || '',
-        role: isAdmin ? 'admin' : 'customer',
-      });
-    } else if (user) {
-      const parts = (user.displayName ?? '').trim().split(/\s+/);
-      setProfile({
-        id: user.uid,
-        firstName: parts[0] ?? '',
-        lastName: parts.slice(1).join(' '),
+        id: 'guest',
+        firstName: '',
+        lastName: '',
         phoneNumber: '',
-        email: user.email ?? '',
+        email: '',
         country: '',
         city: '',
         address: '',
-        role: isAdmin ? 'admin' : 'customer',
+        role: 'customer',
         updatedAt: '',
       });
+      return () => { active = false; };
     }
+
+    const parts = (user.displayName ?? '').trim().split(/\s+/);
+    setProfile({
+      id: user.uid,
+      firstName: parts[0] ?? '',
+      lastName: parts.slice(1).join(' '),
+      phoneNumber: '',
+      email: user.email ?? '',
+      country: '',
+      city: '',
+      address: '',
+      role: isAdmin ? 'admin' : 'customer',
+      updatedAt: '',
+    });
+
+    void Promise.all([
+      customersService.loadProfile(user.uid),
+      ordersService.listForUser(user.uid, isAdmin),
+    ]).then(([savedProfile, savedOrders]) => {
+      if (!active) return;
+      if (savedProfile) {
+        setProfile({ ...savedProfile, email: savedProfile.email || user.email || '', role: isAdmin ? 'admin' : 'customer' });
+      }
+      setOrders(savedOrders);
+    }).catch((error) => {
+      console.error('Unable to load customer data from Firestore:', error);
+    });
+
+    return () => { active = false; };
   }, [user, isAdmin]);
 
   const cartItems = useMemo<HydratedCartItem[]>(() => {
@@ -255,11 +279,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [addToCart]
   );
 
-  const submitDemoOrder = useCallback(
+  const submitOrder = useCallback(
     async (input: Omit<SubmitOrderInput, 'cartItems' | 'customerId'>) => {
-      const created = await ordersService.createDemoOrder({
+      if (!user) throw new Error('AUTH_REQUIRED');
+      const created = await ordersService.createOrderRequest({
         ...input,
-        customerId: user?.uid ?? null,
+        customerId: user.uid,
         cartItems: rawCart,
       });
       setOrders((prev) => [created, ...prev]);
@@ -271,27 +296,26 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   );
 
   const findOrderByReference = useCallback(
-    (referenceNumber: string) => ordersService.findByReference(referenceNumber),
-    []
+    (referenceNumber: string) =>
+      orders.find((order) => order.referenceNumber.toUpperCase() === referenceNumber.trim().toUpperCase()) ?? null,
+    [orders]
   );
 
-  const updateDemoOrderStatus = useCallback((orderId: string, status: OrderStatus) => {
-    const next = ordersService.updateStatus(orderId, status);
-    setOrders(next);
+  const updateOrderStatus = useCallback(async (orderId: string, status: OrderStatus) => {
+    await ordersService.updateStatus(orderId, status);
+    setOrders((prev) => prev.map((order) =>
+      order.id === orderId ? { ...order, status, updatedAt: new Date().toISOString() } : order
+    ));
   }, []);
 
   const saveProfile = useCallback(
-    (next: Omit<Profile, 'id' | 'updatedAt' | 'role'>) => {
-      const saved = customersService.saveProfile(
-        {
-          ...next,
-          id: user?.uid ?? 'guest',
-          role: isAdmin ? 'admin' : 'customer',
-          updatedAt: new Date().toISOString(),
-        },
-        user?.uid ?? null
+    async (next: Omit<Profile, 'id' | 'updatedAt' | 'role'>) => {
+      if (!user) throw new Error('AUTH_REQUIRED');
+      const saved = await customersService.saveProfile(
+        { ...next, id: user.uid, updatedAt: new Date().toISOString() },
+        user.uid
       );
-      setProfile(saved);
+      setProfile({ ...saved, role: isAdmin ? 'admin' : 'customer' });
     },
     [user, isAdmin]
   );
@@ -316,9 +340,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       removeFromWishlist,
       moveWishlistToCart,
       orders,
-      submitDemoOrder,
+      submitOrder,
       findOrderByReference,
-      updateDemoOrderStatus,
+      updateOrderStatus,
       profile,
       saveProfile,
     }),
@@ -339,9 +363,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       removeFromWishlist,
       moveWishlistToCart,
       orders,
-      submitDemoOrder,
+      submitOrder,
       findOrderByReference,
-      updateDemoOrderStatus,
+      updateOrderStatus,
       profile,
       saveProfile,
     ]
