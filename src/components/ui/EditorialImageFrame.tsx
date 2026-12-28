@@ -133,11 +133,13 @@ export function EditorialImageFrame({
             onError={() => setImageError(true)}
             className="absolute inset-0 h-full w-full object-cover object-center transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-[1.03]"
           />
-          {/* Subtle measured contrast scrim for legibility over photography */}
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/70 via-black/15 to-black/20"
-          />
+          {/* Subtle measured contrast scrim only when overlay text/children sit on top */}
+          {children || label || indexLabel ? (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/70 via-black/15 to-black/20"
+            />
+          ) : null}
         </>
       ) : (
         <>

@@ -21,6 +21,7 @@ import imgTabrizBorder from '../../assets/images/collection_tabriz_border_179833
 import imgModernGeometric from '../../assets/images/collection_modern_geometric_1798335747275.jpg';
 import imgQashqaiTribal from '../../assets/images/collection_qashqai_tribal_1798335747665.jpg';
 import imgIsfahanSilk from '../../assets/images/collection_isfahan_silk_1798335748386.jpg';
+import imgSilkLattice from '../../assets/images/collection_silk_lattice_1798423815618.jpg';
 
 const COLLECTION_IMAGES: Record<string, { src: string; alt: Record<Locale, string> }> = {
   'slot-classical-medallion': {
@@ -63,38 +64,13 @@ const COLLECTION_IMAGES: Record<string, { src: string; alt: Record<Locale, strin
       ar: 'صورة مؤقتة لسجادة أصفهان حريرية فاخرة',
     },
   },
-};
-
-const COLLECTION_FRAME_LABELS: Record<string, Record<Locale, string>> = {
-  'slot-classical-medallion': {
-    fa: 'تصویر نمایشی موقت · سبک کاشان',
-    en: 'Temporary preview · Kashan style',
-    ar: 'صورة مؤقتة · طراز كاشان',
-  },
-  'slot-classical-border': {
-    fa: 'تصویر نمایشی موقت · سبک تبریز',
-    en: 'Temporary preview · Tabriz style',
-    ar: 'صورة مؤقتة · طراز تبريز',
-  },
-  'slot-contemporary-grid': {
-    fa: 'تصویر نمایشی موقت · طراحی معاصر',
-    en: 'Temporary preview · Modern design',
-    ar: 'صورة مؤقتة · تصميم معاصر',
-  },
-  'slot-contemporary-horizon': {
-    fa: 'تصویر نمایشی موقت · بافت قشقایی',
-    en: 'Temporary preview · Qashqai weave',
-    ar: 'صورة مؤقتة · نسيج قشقاي',
-  },
-  'slot-silk-vault': {
-    fa: 'تصویر نمایشی موقت · سبک اصفهان',
-    en: 'Temporary preview · Isfahan silk style',
-    ar: 'صورة مؤقتة · طراز أصفهان الحريري',
-  },
   'slot-silk-lattice': {
-    fa: 'قاب عکاسی کلوزآپ گره',
-    en: 'Close-up weave frame',
-    ar: 'إطار تفاصيل العقد',
+    src: imgSilkLattice,
+    alt: {
+      fa: 'نمای نزدیک بافت ابریشم دستباف ایرانی با نورپردازی معماری ملایم',
+      en: 'Close-up Persian silk lattice carpet weave in soft architectural light',
+      ar: 'لقطة مقربة لنسيج سجادة حرير فارسية بإضاءة معمارية ناعمة',
+    },
   },
 };
 
@@ -216,12 +192,11 @@ export function CollectionsSection() {
                 const image = COLLECTION_IMAGES[item.id];
                 const fullIndex = t.collections.items.findIndex((i) => i.id === item.id) + 1;
                 const formattedIndex = `${fullIndex < 10 ? formatNumber(0) : ''}${formatNumber(fullIndex)}`;
-                const frameLabel = COLLECTION_FRAME_LABELS[item.id]?.[locale] ?? item.subtitle;
 
                 return (
                   <article
                     key={item.id}
-                    className="group flex flex-col border-b border-[#DCD7CD] pb-6 transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-y-0.5"
+                    className="group flex flex-col overflow-hidden border border-[#D9D5CC] bg-[#FFFFFF] transition-colors duration-200 hover:border-[#9C815D]"
                   >
                     <button
                       type="button"
@@ -233,38 +208,46 @@ export function CollectionsSection() {
                         tone={tone}
                         imageSrc={image?.src}
                         imageAlt={image?.alt[locale]}
-                        indexLabel={formattedIndex}
-                        label={frameLabel}
-                        aspectClassName="aspect-[4/3] sm:aspect-[4/5]"
-                        className="w-full transition-colors duration-200 group-hover:border-[#9C815D]"
+                        aspectClassName="aspect-[4/5]"
+                        className="w-full border-0 border-b border-[#EFECE6]"
                       />
                     </button>
 
-                    <p className="mt-5 text-[12px] text-[#6B655B]">{item.subtitle}</p>
+                    <div
+                      dir={locale === 'en' ? 'ltr' : 'rtl'}
+                      className={`flex flex-1 flex-col bg-[#FFFFFF] p-5 font-['Vazirmatn',sans-serif] ${
+                        locale === 'en' ? 'text-left' : 'text-right'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-3 text-[12px] font-normal text-[#555555]">
+                        <span>{item.subtitle}</span>
+                        <span className="tabular-nums shrink-0">{formattedIndex}</span>
+                      </div>
 
-                    <h3 className="font-display mt-2 text-[23px] leading-[1.3] font-normal text-[#141413]">
-                      <button
-                        type="button"
-                        onClick={() => setSelectedSlot(item)}
-                        className="cursor-pointer text-start transition-colors hover:text-[#7B6343]"
-                      >
-                        {item.title}
-                      </button>
-                    </h3>
+                      <h3 className="mt-2 text-[18px] leading-[1.35] font-semibold text-[#111111] sm:text-[19px]">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedSlot(item)}
+                          className="cursor-pointer text-start transition-colors hover:text-[#7B6343]"
+                        >
+                          {item.title}
+                        </button>
+                      </h3>
 
-                    <p className="mt-2.5 flex-1 text-[14px] leading-[1.75] text-[#55514B]">
-                      {item.description}
-                    </p>
+                      <p className="mt-2 flex-1 text-[14px] leading-[1.7] font-normal text-[#555555]">
+                        {item.description}
+                      </p>
 
-                    <div className="mt-5">
-                      <button
-                        type="button"
-                        onClick={() => setSelectedSlot(item)}
-                        className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 text-[13px] font-medium text-[#141413] transition-colors hover:text-[#7B6343]"
-                      >
-                        <span>{t.collections.slotActionLabel}</span>
-                        <ArrowIcon className="h-4 w-4" strokeWidth={1.6} />
-                      </button>
+                      <div className="mt-5 border-t border-[#EFECE6] pt-3">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedSlot(item)}
+                          className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 text-[13px] font-medium text-[#111111] transition-colors hover:text-[#7B6343]"
+                        >
+                          <span>{t.collections.slotActionLabel}</span>
+                          <ArrowIcon className="h-4 w-4" strokeWidth={1.6} />
+                        </button>
+                      </div>
                     </div>
                   </article>
                 );

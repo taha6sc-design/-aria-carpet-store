@@ -30,8 +30,8 @@ export function ProductCard({ product }: ProductCardProps) {
   };
 
   return (
-    <article className="group flex flex-col border border-[#D9D5CC] bg-[#FAF9F6] transition-colors duration-200 hover:border-[#9C815D]">
-      <div className="relative aspect-[3/4] w-full overflow-hidden bg-[#ECE9E2]">
+    <article className="group flex flex-col overflow-hidden border border-[#D9D5CC] bg-[#FFFFFF] transition-colors duration-200 hover:border-[#9C815D]">
+      <div className="relative aspect-[4/5] w-full overflow-hidden bg-[#ECE9E2]">
         <a
           href={`#/product/${encodeURIComponent(product.slug)}`}
           onClick={(e) => {
@@ -45,7 +45,7 @@ export function ProductCard({ product }: ProductCardProps) {
             alt={product.name[locale]}
             loading="lazy"
             decoding="async"
-            className="h-full w-full object-cover transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-[1.03]"
+            className="h-full w-full object-cover object-center transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-[1.03]"
           />
         </a>
 
@@ -54,10 +54,10 @@ export function ProductCard({ product }: ProductCardProps) {
           onClick={() => toggleWishlist(product.id)}
           aria-pressed={wishlisted}
           aria-label={wishlisted ? st.product.inWishlistLabel : st.product.addToWishlistLabel}
-          className={`absolute end-3 top-3 inline-flex h-10 w-10 cursor-pointer items-center justify-center border transition-colors ${
+          className={`absolute end-3 top-3 inline-flex h-9 w-9 cursor-pointer items-center justify-center border transition-colors ${
             wishlisted
-              ? 'border-[#141413] bg-[#141413] text-[#FAF9F6]'
-              : 'border-[#D9D5CC] bg-[#FAF9F6]/90 text-[#141413] hover:border-[#9C815D]'
+              ? 'border-[#111111] bg-[#111111] text-[#FFFFFF]'
+              : 'border-[#D9D5CC]/90 bg-[#FFFFFF]/92 text-[#111111] hover:border-[#9C815D]'
           }`}
         >
           <Heart
@@ -67,70 +67,71 @@ export function ProductCard({ product }: ProductCardProps) {
             aria-hidden="true"
           />
         </button>
-
-        <span className="absolute start-3 bottom-3 bg-[#080808]/80 px-2.5 py-1 text-[11px] font-medium text-[#F5F3EE]">
-          {st.shop.availability[product.availability]}
-        </span>
       </div>
 
-      <div className="flex flex-1 flex-col justify-between p-5">
-        <div>
-          <p className="text-[11px] font-medium text-[#6B655B]">{product.shortLabel[locale]}</p>
-          <h3 className="font-display mt-1.5 text-[21px] leading-[1.3] text-[#141413]">
-            <a
-              href={`#/product/${encodeURIComponent(product.slug)}`}
-              onClick={(e) => {
-                e.preventDefault();
-                navigateTo({ page: 'product', slug: product.slug });
-              }}
-              className="transition-colors hover:text-[#7B6343]"
-            >
-              {product.name[locale]}
-            </a>
-          </h3>
-          <p className="tabular-nums mt-2 text-[12px] text-[#58554F]" dir="ltr">
-            {product.dimensionsLabel}
-          </p>
-        </div>
+      <div
+        dir={locale === 'en' ? 'ltr' : 'rtl'}
+        className={`flex flex-1 flex-col justify-between bg-[#FFFFFF] p-5 font-['Vazirmatn',sans-serif] ${
+          locale === 'en' ? 'text-left' : 'text-right'
+        }`}
+      >
+        <div className="flex flex-col">
+          <div className="flex flex-col gap-[7px]">
+            <h3 className="text-[18px] leading-[1.35] font-semibold text-[#111111] sm:text-[19px]">
+              <a
+                href={`#/product/${encodeURIComponent(product.slug)}`}
+                onClick={(e) => {
+                  e.preventDefault();
+                  navigateTo({ page: 'product', slug: product.slug });
+                }}
+                className="transition-colors hover:text-[#7B6343]"
+              >
+                {product.name[locale]}
+              </a>
+            </h3>
 
-        <div className="mt-5 border-t border-[#E5E1D8] pt-4">
-          <div className="flex items-baseline justify-between gap-2">
-            <span className="text-[11px] text-[#6B655B]">{st.shop.demoPriceLabel}</span>
-            <span className="tabular-nums text-[16px] font-semibold text-[#141413]">
+            <p className="tabular-nums text-[15px] leading-[1.5] font-normal text-[#555555] sm:text-[16px]">
               {formatDemoPrice(product.priceUsd, locale)}
+            </p>
+          </div>
+
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[12px] leading-[1.5] font-normal text-[#555555]">
+            <span>{st.shop.availability[product.availability]}</span>
+            <span className="tabular-nums" dir="ltr">
+              {product.dimensionsLabel}
             </span>
           </div>
+        </div>
 
-          <div className="mt-4 flex items-center gap-2">
-            <button
-              type="button"
-              disabled={outOfStock}
-              onClick={handleAdd}
-              className="inline-flex min-h-[42px] flex-1 cursor-pointer items-center justify-center gap-2 border border-[#141413] bg-[#141413] px-3 text-[12px] font-medium text-[#FAF9F6] transition-colors hover:border-[#7B6343] hover:bg-[#7B6343] disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {justAdded ? (
-                <>
-                  <Check className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
-                  <span>{st.shop.addedLabel}</span>
-                </>
-              ) : (
-                <>
-                  <ShoppingBag className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
-                  <span>{st.shop.addToCartLabel}</span>
-                </>
-              )}
-            </button>
-            <a
-              href={`#/product/${encodeURIComponent(product.slug)}`}
-              onClick={(e) => {
-                e.preventDefault();
-                navigateTo({ page: 'product', slug: product.slug });
-              }}
-              className="inline-flex min-h-[42px] shrink-0 items-center justify-center border border-[#D6D1C6] px-3.5 text-[12px] font-medium text-[#141413] transition-colors hover:border-[#141413]"
-            >
-              {st.shop.viewProductLabel}
-            </a>
-          </div>
+        <div className="mt-5 flex items-center gap-2 border-t border-[#EFECE6] pt-4">
+          <button
+            type="button"
+            disabled={outOfStock}
+            onClick={handleAdd}
+            className="inline-flex min-h-[42px] flex-1 cursor-pointer items-center justify-center gap-2 border border-[#141413] bg-[#141413] px-3 text-[12px] font-medium text-[#FAF9F6] transition-colors hover:border-[#7B6343] hover:bg-[#7B6343] disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {justAdded ? (
+              <>
+                <Check className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
+                <span>{st.shop.addedLabel}</span>
+              </>
+            ) : (
+              <>
+                <ShoppingBag className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
+                <span>{st.shop.addToCartLabel}</span>
+              </>
+            )}
+          </button>
+          <a
+            href={`#/product/${encodeURIComponent(product.slug)}`}
+            onClick={(e) => {
+              e.preventDefault();
+              navigateTo({ page: 'product', slug: product.slug });
+            }}
+            className="inline-flex min-h-[42px] shrink-0 items-center justify-center border border-[#D6D1C6] px-3.5 text-[12px] font-medium text-[#141413] transition-colors hover:border-[#141413]"
+          >
+            {st.shop.viewProductLabel}
+          </a>
         </div>
       </div>
     </article>
