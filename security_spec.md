@@ -37,3 +37,20 @@
 10. Admin `update` tampering with `createdAt` or `inquiryCode` -> **DENY**
 11. Unauthenticated `GET /api/quote-images/<valid-id>` -> **HTTP 401**
 12. Path traversal `GET /api/quote-images/../../package.json` or fake `.jpg` containing text -> **HTTP 400 / 401 / 403**
+
+
+## Current Release Blockers (2026-12-28)
+
+The following implementation facts were verified in the repository and must be resolved before treating the commerce flow as production-ready:
+
+- Quote images are written to the Render service's local `data/quote-uploads` directory. This is not durable storage unless a persistent disk is attached and correctly mounted, or the implementation is migrated to Firebase Storage / another durable object store.
+- Public upload throttling currently uses an in-memory per-process map. It resets on restart and is not shared across multiple instances. Use a shared rate limiter and abuse protection (for example Firebase App Check or CAPTCHA) before production traffic.
+- The server validates JPEG, PNG, and WEBP magic bytes in addition to the declared content type and enforces a 5 MB limit.
+- Customer profiles, cart, wishlist, and demo orders currently use browser localStorage. They are not a cross-device, server-authoritative customer/order system.
+- Product reads currently use `DEMO_PRODUCTS`; checkout calls `createDemoOrder` and explicitly marks orders as demo. No payment gateway or real order persistence is wired.
+- Firestore rules in this repository are source files only. The deployed Firebase ruleset and Auth provider/domain settings must be checked in Firebase Console and tested against the live project.
+- `security_spec.md` is a specification, not an executable security test suite. Add Firebase Emulator tests (including the adversarial cases above) and run them in CI before release.
+
+## HTTP Response Header Baseline
+
+The Express server now adds `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `X-Permitted-Cross-Domain-Policies: none`, a restrictive `Referrer-Policy`, and a `Permissions-Policy` disabling camera, microphone, and geolocation. HSTS is sent only for secure requests. A Content Security Policy is intentionally not set here until the production asset origins, Google sign-in flow, and any required third-party integrations have been inventoried and tested.
