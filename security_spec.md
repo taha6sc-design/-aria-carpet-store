@@ -46,9 +46,9 @@ The following implementation facts were verified in the repository and must be r
 - Quote images are written to the Render service's local `data/quote-uploads` directory. This is not durable storage unless a persistent disk is attached and correctly mounted, or the implementation is migrated to Firebase Storage / another durable object store.
 - Public upload throttling currently uses an in-memory per-process map. It resets on restart and is not shared across multiple instances. Use a shared rate limiter and abuse protection (for example Firebase App Check or CAPTCHA) before production traffic.
 - The server validates JPEG, PNG, and WEBP magic bytes in addition to the declared content type and enforces a 5 MB limit.
-- Customer profiles, cart, wishlist, and demo orders currently use browser localStorage. They are not a cross-device, server-authoritative customer/order system.
-- Product reads currently use `DEMO_PRODUCTS`; checkout calls `createDemoOrder` and explicitly marks orders as demo. No payment gateway or real order persistence is wired.
-- Firestore rules in this repository are source files only. The deployed Firebase ruleset and Auth provider/domain settings must be checked in Firebase Console and tested against the live project.
+- Customer profiles and demo order requests are now persisted in Firestore for authenticated customers. Cart and wishlist still use browser localStorage; catalog prices and inventory remain demo data.
+- Product reads still use `DEMO_PRODUCTS`; checkout stores Firestore-backed order requests but explicitly marks them as demo. No payment gateway or server-authoritative pricing/inventory is wired.
+- Firestore rules in this repository now include owner-scoped `profiles` and `orders` access, but the deployed Firebase ruleset and Auth provider/domain settings must still be checked in Firebase Console and tested against the live project.
 - `security_spec.md` is a specification, not an executable security test suite. Add Firebase Emulator tests (including the adversarial cases above) and run them in CI before release.
 
 ## HTTP Response Header Baseline
