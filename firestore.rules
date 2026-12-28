@@ -231,80 +231,7 @@ service cloud.firestore {
         ])
         && data.id == orderId
         && data.referenceNumber is string
-        && data.referenceNumber.matches('^ARIA-[0-9]{8}-[A-Z0-9]{6}    match /profiles/{uid} {
-      // Customers can read and write only their own profile. Admins may inspect the directory.
-      allow get: if isSignedIn() && (request.auth.uid == uid || isAdmin());
-      allow list: if isAdmin();
-      allow create, update: if isSignedIn()
-        && request.auth.uid == uid
-        && isValidProfile(incoming(), uid);
-      allow delete: if isPrimaryAdminEmail();
-    }
-
-    match /orders/{orderId} {
-      // Customers can create only their own pending, explicitly demo order requests.
-      allow create: if isSignedIn()
-        && incoming().customerId == request.auth.uid
-        && incoming().status == 'pending_confirmation'
-        && incoming().isDemo == true
-        && isValidOrder(incoming(), orderId);
-
-      // Customers may read their own orders; admins may read and manage all orders.
-      allow get, list: if isAdmin()
-        || (isSignedIn() && existing().customerId == request.auth.uid);
-
-      // Only admins can change order status. Customers cannot rewrite prices or addresses after submission.
-      allow update: if isAdmin()
-        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
-        && incoming().status in ['pending_confirmation', 'under_review', 'confirmed', 'preparing', 'shipped', 'delivered', 'cancelled']
-        && incoming().updatedAt is string
-        && incoming().customerId == existing().customerId
-        && incoming().items == existing().items
-        && incoming().totalUsd == existing().totalUsd;
-
-      allow delete: if isPrimaryAdminEmail();
-    }
-
-    match /quoteRequests/{requestId} {
-      // Public visitors may submit a new quote request ONLY with valid schema,
-      // initial status == 'new', empty adminNotes, and server timestamps.
-      allow create: if isValidId(requestId)
-        && isValidQuoteRequest(incoming())
-        && incoming().status == 'new'
-        && incoming().adminNotes == ''
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
-
-      // Strictly admin-only read, list, update, and delete.
-      allow get, list: if isAdmin();
-
-      allow update: if isAdmin()
-        && isValidQuoteRequest(incoming())
-        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNotes', 'updatedAt'])
-        && incoming().createdAt == existing().createdAt
-        && incoming().inquiryCode == existing().inquiryCode
-        && incoming().updatedAt == request.time;
-
-      allow delete: if isAdmin();
-    }
-
-    match /admins/{adminId} {
-      // Allow a signed-in user to check their own admin document, or an admin to read/list all.
-      allow get: if isSignedIn() && (request.auth.uid == adminId || isAdmin());
-      allow list: if isAdmin();
-      allow create, update: if isPrimaryAdminEmail()
-        && isValidId(adminId)
-        && isValidAdminUser(incoming());
-      allow delete: if isPrimaryAdminEmail() && adminId != request.auth.uid;
-    }
-
-    // Default deny everything else
-    match /{document=**} {
-      allow read, write: if false;
-    }
-  }
-}
-)
+        && data.referenceNumber.matches('^ARIA-[0-9]{8}-[A-Z0-9]{6}$')
         && isValidString(data.customerId, 1, 128)
         && isValidString(data.customerFirstName, 1, 100)
         && isValidString(data.customerLastName, 1, 100)
@@ -327,9 +254,40 @@ service cloud.firestore {
         && data.updatedAt is string;
     }
 
+
     // =========================================================================
     // Collections
     // =========================================================================
+    match /profiles/{uid} {
+      allow get: if isSignedIn() && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isSignedIn()
+        && request.auth.uid == uid
+        && isValidProfile(incoming(), uid);
+      allow delete: if isPrimaryAdminEmail();
+    }
+
+    match /orders/{orderId} {
+      allow create: if isSignedIn()
+        && incoming().customerId == request.auth.uid
+        && incoming().status == 'pending_confirmation'
+        && incoming().isDemo == true
+        && isValidOrder(incoming(), orderId);
+
+      allow get, list: if isAdmin()
+        || (isSignedIn() && existing().customerId == request.auth.uid);
+
+      allow update: if isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+        && incoming().status in ['pending_confirmation', 'under_review', 'confirmed', 'preparing', 'shipped', 'delivered', 'cancelled']
+        && incoming().updatedAt is string
+        && incoming().customerId == existing().customerId
+        && incoming().items == existing().items
+        && incoming().totalUsd == existing().totalUsd;
+
+      allow delete: if isPrimaryAdminEmail();
+    }
+
     match /quoteRequests/{requestId} {
       // Public visitors may submit a new quote request ONLY with valid schema,
       // initial status == 'new', empty adminNotes, and server timestamps.
