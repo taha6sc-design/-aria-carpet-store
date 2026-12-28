@@ -23,6 +23,8 @@ export function AccountPage() {
   const [city, setCity] = useState(profile.city);
   const [address, setAddress] = useState(profile.address);
   const [saved, setSaved] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   useEffect(() => {
     setFirstName(profile.firstName);
@@ -34,19 +36,31 @@ export function AccountPage() {
     setAddress(profile.address);
   }, [profile, user]);
 
-  const handleSave = (event: FormEvent<HTMLFormElement>) => {
+  const handleSave = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    saveProfile({
-      firstName: firstName.trim(),
-      lastName: lastName.trim(),
-      phoneNumber: phoneNumber.trim(),
-      email: email.trim(),
-      country: country.trim(),
-      city: city.trim(),
-      address: address.trim(),
-    });
-    setSaved(true);
-    window.setTimeout(() => setSaved(false), 2400);
+    setSaveError(null);
+    if (!user) {
+      setSaveError('برای ذخیره دائمی اطلاعات، ابتدا با حساب Google وارد شوید.');
+      return;
+    }
+    setSaving(true);
+    try {
+      await saveProfile({
+        firstName: firstName.trim(),
+        lastName: lastName.trim(),
+        phoneNumber: phoneNumber.trim(),
+        email: email.trim(),
+        country: country.trim(),
+        city: city.trim(),
+        address: address.trim(),
+      });
+      setSaved(true);
+      window.setTimeout(() => setSaved(false), 2400);
+    } catch {
+      setSaveError('ذخیره اطلاعات انجام نشد. اتصال اینترنت و دسترسی Firebase را بررسی کنید.');
+    } finally {
+      setSaving(false);
+    }
   };
 
   const inputClass =
@@ -154,7 +168,7 @@ export function AccountPage() {
               <h2 className="font-display text-[22px] text-[#141413]">
                 {st.account.profileHeading}
               </h2>
-              <p className="mt-1.5 text-[12px] text-[#6B655B]">{st.account.profileNote}</p>
+              <p className="mt-1.5 text-[12px] text-[#6B655B]">{user ? 'اطلاعات این بخش در حساب کاربری Firebase ذخیره می‌شود.' : 'برای ذخیره دائمی اطلاعات، ابتدا وارد حساب Google شوید.'}</p>
 
               <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
@@ -246,11 +260,13 @@ export function AccountPage() {
               </div>
 
               <div className="mt-6 flex flex-wrap items-center gap-4">
+                {saveError && <p role="alert" className="w-full text-[12px] text-[#7A3530]">{saveError}</p>}
                 <button
                   type="submit"
-                  className="min-h-[44px] cursor-pointer border border-[#141413] bg-[#141413] px-6 text-[13px] font-medium text-[#FAF9F6] hover:border-[#7B6343] hover:bg-[#7B6343]"
+                  disabled={saving}
+                  className="min-h-[44px] cursor-pointer border border-[#141413] bg-[#141413] px-6 text-[13px] font-medium text-[#FAF9F6] hover:border-[#7B6343] hover:bg-[#7B6343] disabled:opacity-60"
                 >
-                  {st.account.saveProfileLabel}
+                  {saving ? 'در حال ذخیره...' : st.account.saveProfileLabel}
                 </button>
                 {saved && (
                   <span
