@@ -40,7 +40,7 @@ export function AccountPage() {
     event.preventDefault();
     setSaveError(null);
     if (!user) {
-      setSaveError('برای ذخیره دائمی اطلاعات، ابتدا با حساب Google وارد شوید.');
+      setSaveError(st.account.profileSignInRequired);
       return;
     }
     setSaving(true);
@@ -57,7 +57,7 @@ export function AccountPage() {
       setSaved(true);
       window.setTimeout(() => setSaved(false), 2400);
     } catch {
-      setSaveError('ذخیره اطلاعات انجام نشد. اتصال اینترنت و دسترسی Firebase را بررسی کنید.');
+      setSaveError(st.account.profileSaveError);
     } finally {
       setSaving(false);
     }
