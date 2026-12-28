@@ -693,7 +693,7 @@ export const SHOP_TRANSLATIONS: Record<Locale, ShopTranslation> = {
       description: 'Enter your order reference number (e.g. ARIA-20261226-XXXXXX).',
       inputPlaceholder: 'Enter order reference number...',
       searchButtonLabel: 'Check status',
-      notFoundMessage: 'No order matching that reference number was found in this browser.',
+      notFoundMessage: 'No order matching that reference number was found in your account.',
       timelineHeading: 'Order progress',
       orderDetailsHeading: 'Order details',
       demoStorageNote: 'Currently, shop orders operate in local demo mode pending production database integration.',
@@ -962,7 +962,7 @@ export const SHOP_TRANSLATIONS: Record<Locale, ShopTranslation> = {
       notFoundMessage: 'لم يتم العثور على طلب مطابق لهذا الرقم في هذا المتصفح.',
       timelineHeading: 'مراحل الطلب',
       orderDetailsHeading: 'تفاصيل الطلب',
-      demoStorageNote: 'تعمل طلبات المتجر حالياً في الوضع التجريبي المحلي لحين ربط قاعدة البيانات.',
+      demoStorageNote: 'تُحفظ طلباتك في حساب Firebase؛ لكن أسعار المنتجات والمخزون ما زالت تجريبية.',
     },
     wishlist: {
       kicker: 'الاختيارات المحفوظة',
