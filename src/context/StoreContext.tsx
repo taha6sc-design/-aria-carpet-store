@@ -50,9 +50,9 @@ interface StoreContextValue {
   moveWishlistToCart: (productId: string) => { ok: boolean; reason?: string };
 
   orders: Order[];
-  submitOrder: (input: Omit<SubmitOrderInput, 'cartItems' | 'customerId'>) => Promise<Order>;
+  submitDemoOrder: (input: Omit<SubmitOrderInput, 'cartItems' | 'customerId'>) => Promise<Order>;
   findOrderByReference: (referenceNumber: string) => Order | null;
-  updateOrderStatus: (orderId: string, status: OrderStatus) => Promise<void>;
+  updateDemoOrderStatus: (orderId: string, status: OrderStatus) => Promise<void>;
 
   profile: Profile;
   saveProfile: (next: Omit<Profile, 'id' | 'updatedAt' | 'role'>) => Promise<void>;
@@ -279,7 +279,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [addToCart]
   );
 
-  const submitOrder = useCallback(
+  const submitDemoOrder = useCallback(
     async (input: Omit<SubmitOrderInput, 'cartItems' | 'customerId'>) => {
       if (!user) throw new Error('AUTH_REQUIRED');
       const created = await ordersService.createOrderRequest({
@@ -301,7 +301,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [orders]
   );
 
-  const updateOrderStatus = useCallback(async (orderId: string, status: OrderStatus) => {
+  const updateDemoOrderStatus = useCallback(async (orderId: string, status: OrderStatus) => {
     await ordersService.updateStatus(orderId, status);
     setOrders((prev) => prev.map((order) =>
       order.id === orderId ? { ...order, status, updatedAt: new Date().toISOString() } : order
@@ -340,9 +340,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       removeFromWishlist,
       moveWishlistToCart,
       orders,
-      submitOrder,
+      submitDemoOrder,
       findOrderByReference,
-      updateOrderStatus,
+      updateDemoOrderStatus,
       profile,
       saveProfile,
     }),
@@ -363,9 +363,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       removeFromWishlist,
       moveWishlistToCart,
       orders,
-      submitOrder,
+      submitDemoOrder,
       findOrderByReference,
-      updateOrderStatus,
+      updateDemoOrderStatus,
       profile,
       saveProfile,
     ]
