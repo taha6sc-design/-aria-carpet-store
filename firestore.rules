@@ -188,13 +188,13 @@ service cloud.firestore {
         && isValidString(item.productSlug, 1, 180)
         && isValidString(item.imageUrl, 1, 2000)
         && isValidString(item.dimensionsLabel, 1, 100)
-        && item.unitPriceUsd is number
+        && (item.unitPriceUsd is int || item.unitPriceUsd is float)
         && item.unitPriceUsd >= 0
         && item.unitPriceUsd <= 100000000
         && item.quantity is int
         && item.quantity >= 1
         && item.quantity <= 100
-        && item.lineTotalUsd is number
+        && (item.lineTotalUsd is int || item.lineTotalUsd is float)
         && item.lineTotalUsd == item.unitPriceUsd * item.quantity;
     }
 
@@ -242,7 +242,7 @@ service cloud.firestore {
         && isValidString(data.deliveryAddress, 1, 1000)
         && isValidString(data.additionalNotes, 0, 2000)
         && areOrderItemsValid(data.items, orderId)
-        && data.subtotalUsd is number
+        && (data.subtotalUsd is int || data.subtotalUsd is float)
         && data.subtotalUsd >= 0
         && data.subtotalUsd <= 100000000
         && isValidLocalizedText(data.shippingNote)
