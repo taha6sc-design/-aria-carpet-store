@@ -1,11 +1,19 @@
+import {
+  collection,
+  doc,
+  getDocs,
+  query,
+  setDoc,
+  updateDoc,
+  where,
+} from 'firebase/firestore';
 import type { Locale } from '../i18n/types';
+import { db } from '../lib/firebase';
 import type { CartItem, Order, OrderItem, OrderStatus } from '../types/commerce';
 import { productsService } from './productsService';
 
-const ORDERS_STORAGE_KEY = 'aria-carpet-demo-orders-v1';
-
 export interface SubmitOrderInput {
-  customerId: string | null;
+  customerId: string;
   customerFirstName: string;
   customerLastName: string;
   phoneNumber: string;
@@ -27,51 +35,37 @@ function generateOrderReference(): string {
   const bytes = new Uint8Array(6);
   crypto.getRandomValues(bytes);
   let suffix = '';
-  for (let i = 0; i < bytes.length; i += 1) {
-    suffix += alphabet[bytes[i] % alphabet.length];
-  }
+  for (let i = 0; i < bytes.length; i += 1) suffix += alphabet[bytes[i] % alphabet.length];
   return `ARIA-${y}${m}${d}-${suffix}`;
 }
 
 /**
- * Demo orders service layer.
- * Stores submitted orders in localStorage strictly for demonstration mode (no payment gateway).
- * Never claims orders are persisted in a production database.
+ * Orders are persisted in Firestore and scoped to the authenticated customer.
+ * Prices and inventory are still demonstration data; these records are order
+ * requests, not paid orders or a source of truth for inventory/accounting.
  */
 export const ordersService = {
-  loadAll(): Order[] {
-    if (typeof window === 'undefined') return [];
-    try {
-      const raw = window.localStorage.getItem(ORDERS_STORAGE_KEY);
-      if (!raw) return [];
-      const parsed = JSON.parse(raw);
-      return Array.isArray(parsed) ? (parsed as Order[]) : [];
-    } catch {
-      return [];
-    }
+  async listForUser(uid: string, isAdmin = false): Promise<Order[]> {
+    const ordersRef = collection(db, 'orders');
+    const q = isAdmin
+      ? query(ordersRef)
+      : query(ordersRef, where('customerId', '==', uid));
+    const snapshot = await getDocs(q);
+    return snapshot.docs.map((entry) => entry.data() as Order).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   },
 
-  saveAll(orders: Order[]): void {
-    if (typeof window === 'undefined') return;
-    try {
-      window.localStorage.setItem(ORDERS_STORAGE_KEY, JSON.stringify(orders));
-    } catch {
-      // Ignore quota errors
-    }
-  },
+  async createOrderRequest(input: SubmitOrderInput): Promise<Order> {
+    if (!input.customerId) throw new Error('AUTH_REQUIRED');
+    if (input.cartItems.length === 0) throw new Error('EMPTY_CART');
 
-  async createDemoOrder(input: SubmitOrderInput): Promise<Order> {
-    const orderId =
-      typeof crypto.randomUUID === 'function'
-        ? crypto.randomUUID()
-        : `demo-order-${Date.now()}`;
+    const orderId = crypto.randomUUID();
     const now = new Date().toISOString();
-
     const orderItems: OrderItem[] = input.cartItems.map((cartItem, idx) => {
-      const product = productsService.getByIdSync(cartItem.productId);
-      if (!product) {
-        throw new Error('PRODUCT_NOT_FOUND');
+      if (!Number.isInteger(cartItem.quantity) || cartItem.quantity < 1) {
+        throw new Error('INVALID_QUANTITY');
       }
+      const product = productsService.getByIdSync(cartItem.productId);
+      if (!product) throw new Error('PRODUCT_NOT_FOUND');
       if (product.availability === 'out_of_stock' || cartItem.quantity > product.stockQuantity) {
         throw new Error('INSUFFICIENT_STOCK');
       }
@@ -91,8 +85,7 @@ export const ordersService = {
     });
 
     const subtotalUsd = orderItems.reduce((sum, item) => sum + item.lineTotalUsd, 0);
-
-    const newOrder: Order = {
+    const order: Order = {
       id: orderId,
       referenceNumber: generateOrderReference(),
       customerId: input.customerId,
@@ -119,25 +112,14 @@ export const ordersService = {
       updatedAt: now,
     };
 
-    const existing = this.loadAll();
-    this.saveAll([newOrder, ...existing]);
-    return newOrder;
+    await setDoc(doc(db, 'orders', orderId), order);
+    return order;
   },
 
-  findByReference(referenceNumber: string): Order | null {
-    const normalized = referenceNumber.trim().toUpperCase();
-    if (!normalized) return null;
-    return (
-      this.loadAll().find((order) => order.referenceNumber.toUpperCase() === normalized) ?? null
-    );
-  },
-
-  updateStatus(orderId: string, status: OrderStatus): Order[] {
-    const now = new Date().toISOString();
-    const updated = this.loadAll().map((order) =>
-      order.id === orderId ? { ...order, status, updatedAt: now } : order
-    );
-    this.saveAll(updated);
-    return updated;
+  async updateStatus(orderId: string, status: OrderStatus): Promise<void> {
+    await updateDoc(doc(db, 'orders', orderId), {
+      status,
+      updatedAt: new Date().toISOString(),
+    });
   },
 };

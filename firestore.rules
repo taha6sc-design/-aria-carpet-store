@@ -32,7 +32,10 @@ service cloud.firestore {
         && request.auth.token.email_verified == true
         && (
           request.auth.token.email == 'taha6sc@gmail.com'
-          || exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+          || (
+            exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+            && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'admin'
+          )
         );
     }
 
@@ -138,9 +141,153 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidLocalizedText(value) {
+      return value is map
+        && value.keys().hasAll(['fa', 'en', 'ar'])
+        && value.keys().hasOnly(['fa', 'en', 'ar'])
+        && isValidString(value.fa, 0, 1000)
+        && isValidString(value.en, 0, 1000)
+        && isValidString(value.ar, 0, 1000);
+    }
+
+    function isValidProfile(data, uid) {
+      return data.keys().hasAll([
+          'id', 'firstName', 'lastName', 'phoneNumber', 'email',
+          'country', 'city', 'address', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'firstName', 'lastName', 'phoneNumber', 'email',
+          'country', 'city', 'address', 'updatedAt'
+        ])
+        && data.id == uid
+        && isValidString(data.firstName, 0, 100)
+        && isValidString(data.lastName, 0, 100)
+        && isValidString(data.phoneNumber, 0, 40)
+        && isValidString(data.email, 0, 200)
+        && isValidString(data.country, 0, 100)
+        && isValidString(data.city, 0, 100)
+        && isValidString(data.address, 0, 1000)
+        && data.updatedAt is string;
+    }
+
+    function isValidOrderItem(item, orderId) {
+      return item is map
+        && item.keys().hasAll([
+          'id', 'orderId', 'productId', 'sku', 'productName', 'productSlug',
+          'imageUrl', 'dimensionsLabel', 'unitPriceUsd', 'quantity', 'lineTotalUsd'
+        ])
+        && item.keys().hasOnly([
+          'id', 'orderId', 'productId', 'sku', 'productName', 'productSlug',
+          'imageUrl', 'dimensionsLabel', 'unitPriceUsd', 'quantity', 'lineTotalUsd'
+        ])
+        && item.orderId == orderId
+        && isValidString(item.id, 1, 150)
+        && isValidString(item.productId, 1, 150)
+        && isValidString(item.sku, 1, 100)
+        && isValidLocalizedText(item.productName)
+        && isValidString(item.productSlug, 1, 180)
+        && isValidString(item.imageUrl, 1, 2000)
+        && isValidString(item.dimensionsLabel, 1, 100)
+        && (item.unitPriceUsd is int || item.unitPriceUsd is float)
+        && item.unitPriceUsd >= 0
+        && item.unitPriceUsd <= 100000000
+        && item.quantity is int
+        && item.quantity >= 1
+        && item.quantity <= 100
+        && (item.lineTotalUsd is int || item.lineTotalUsd is float)
+        && item.lineTotalUsd == item.unitPriceUsd * item.quantity;
+    }
+
+    function areOrderItemsValid(items, orderId) {
+      return items is list
+        && items.size() >= 1
+        && items.size() <= 12
+        && isValidOrderItem(items[0], orderId)
+        && (items.size() < 2 || isValidOrderItem(items[1], orderId))
+        && (items.size() < 3 || isValidOrderItem(items[2], orderId))
+        && (items.size() < 4 || isValidOrderItem(items[3], orderId))
+        && (items.size() < 5 || isValidOrderItem(items[4], orderId))
+        && (items.size() < 6 || isValidOrderItem(items[5], orderId))
+        && (items.size() < 7 || isValidOrderItem(items[6], orderId))
+        && (items.size() < 8 || isValidOrderItem(items[7], orderId))
+        && (items.size() < 9 || isValidOrderItem(items[8], orderId))
+        && (items.size() < 10 || isValidOrderItem(items[9], orderId))
+        && (items.size() < 11 || isValidOrderItem(items[10], orderId))
+        && (items.size() < 12 || isValidOrderItem(items[11], orderId));
+    }
+
+    function isValidOrder(data, orderId) {
+      return data.keys().hasAll([
+          'id', 'referenceNumber', 'customerId', 'customerFirstName', 'customerLastName',
+          'phoneNumber', 'email', 'country', 'city', 'deliveryAddress', 'additionalNotes',
+          'items', 'subtotalUsd', 'shippingNote', 'totalUsd', 'status', 'isDemo',
+          'locale', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'referenceNumber', 'customerId', 'customerFirstName', 'customerLastName',
+          'phoneNumber', 'email', 'country', 'city', 'deliveryAddress', 'additionalNotes',
+          'items', 'subtotalUsd', 'shippingNote', 'totalUsd', 'status', 'isDemo',
+          'locale', 'createdAt', 'updatedAt'
+        ])
+        && data.id == orderId
+        && data.referenceNumber is string
+        && data.referenceNumber.matches('^ARIA-[0-9]{8}-[A-Z0-9]{6}$')
+        && isValidString(data.customerId, 1, 128)
+        && isValidString(data.customerFirstName, 1, 100)
+        && isValidString(data.customerLastName, 1, 100)
+        && isValidString(data.phoneNumber, 5, 40)
+        && isValidString(data.email, 0, 200)
+        && isValidString(data.country, 1, 100)
+        && isValidString(data.city, 1, 100)
+        && isValidString(data.deliveryAddress, 1, 1000)
+        && isValidString(data.additionalNotes, 0, 2000)
+        && areOrderItemsValid(data.items, orderId)
+        && (data.subtotalUsd is int || data.subtotalUsd is float)
+        && data.subtotalUsd >= 0
+        && data.subtotalUsd <= 100000000
+        && isValidLocalizedText(data.shippingNote)
+        && data.totalUsd == data.subtotalUsd
+        && data.status in ['pending_confirmation', 'under_review', 'confirmed', 'preparing', 'shipped', 'delivered', 'cancelled']
+        && data.isDemo == true
+        && data.locale in ['fa', 'en', 'ar']
+        && data.createdAt is string
+        && data.updatedAt is string;
+    }
+
+
     // =========================================================================
     // Collections
     // =========================================================================
+    match /profiles/{uid} {
+      allow get: if isSignedIn() && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isSignedIn()
+        && request.auth.uid == uid
+        && isValidProfile(incoming(), uid);
+      allow delete: if isPrimaryAdminEmail();
+    }
+
+    match /orders/{orderId} {
+      allow create: if isSignedIn()
+        && incoming().customerId == request.auth.uid
+        && incoming().status == 'pending_confirmation'
+        && incoming().isDemo == true
+        && isValidOrder(incoming(), orderId);
+
+      allow get, list: if isAdmin()
+        || (isSignedIn() && existing().customerId == request.auth.uid);
+
+      allow update: if isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+        && incoming().status in ['pending_confirmation', 'under_review', 'confirmed', 'preparing', 'shipped', 'delivered', 'cancelled']
+        && incoming().updatedAt is string
+        && incoming().customerId == existing().customerId
+        && incoming().items == existing().items
+        && incoming().totalUsd == existing().totalUsd;
+
+      allow delete: if isPrimaryAdminEmail();
+    }
+
     match /quoteRequests/{requestId} {
       // Public visitors may submit a new quote request ONLY with valid schema,
       // initial status == 'new', empty adminNotes, and server timestamps.

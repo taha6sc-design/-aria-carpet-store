@@ -122,6 +122,7 @@ export interface ShopTranslation {
     description: string;
     noPaymentNoticeTitle: string;
     noPaymentNoticeBody: string;
+    submitError: string;
     customerHeading: string;
     summaryHeading: string;
     fields: {
@@ -199,6 +200,8 @@ export interface ShopTranslation {
     saveProfileLabel: string;
     profileSavedLabel: string;
     profileNote: string;
+    profileSignInRequired: string;
+    profileSaveError: string;
     quickLinksHeading: string;
     recentOrdersHeading: string;
   };
@@ -365,6 +368,7 @@ export const SHOP_TRANSLATIONS: Record<Locale, ShopTranslation> = {
       noPaymentNoticeTitle: 'بدون پرداخت آنلاین',
       noPaymentNoticeBody:
         'در آریا کارپت به‌دلیل نوسان قیمت فرش و نیاز به تأیید اصالت و موجودی، پرداخت آنلاین فعال نیست. هیچ اطلاعات بانکی دریافت نمی‌شود و سفارش شما با وضعیت «در انتظار تأیید» ثبت خواهد شد.',
+      submitError: 'ذخیره سفارش در پایگاه داده انجام نشد. اتصال اینترنت و دسترسی Firestore را بررسی کنید.',
       customerHeading: 'اطلاعات مشتری و ارسال',
       summaryHeading: 'خلاصه سفارش',
       fields: {
@@ -392,7 +396,7 @@ export const SHOP_TRANSLATIONS: Record<Locale, ShopTranslation> = {
       statusLabel: 'وضعیت سفارش',
       viewOrdersLabel: 'مشاهده سفارش‌های من',
       trackOrderLabel: 'پیگیری سفارش',
-      demoModeNote: 'توجه: این سفارش در حالت نمایشی در مرورگر ذخیره شده و هنوز به پایگاه داده نهایی سفارش‌ها متصل نشده است.',
+      demoModeNote: 'درخواست سفارش و اطلاعات تماس شما در حساب Firebase ذخیره شده‌اند؛ اما قیمت و موجودی محصولات آزمایشی است و پرداخت آنلاین فعال نیست.',
     },
     orders: {
       kicker: 'سوابق سفارش',
@@ -423,10 +427,10 @@ export const SHOP_TRANSLATIONS: Record<Locale, ShopTranslation> = {
       description: 'شماره پیگیری سفارش خود (مانند ARIA-20261226-XXXXXX) را وارد کنید.',
       inputPlaceholder: 'شماره پیگیری سفارش...',
       searchButtonLabel: 'بررسی وضعیت',
-      notFoundMessage: 'سفارشی با این شماره پیگیری در سفارش‌های ذخیره‌شده این مرورگر یافت نشد.',
+      notFoundMessage: 'سفارشی با این شماره پیگیری در حساب شما یافت نشد.',
       timelineHeading: 'مراحل پردازش سفارش',
       orderDetailsHeading: 'جزئیات سفارش',
-      demoStorageNote: 'در مرحله فعلی، سفارش‌های فروشگاه به‌صورت نمایشی در این مرورگر ذخیره می‌شوند.',
+      demoStorageNote: 'درخواست‌های سفارش در حساب Firebase شما ذخیره می‌شوند؛ قیمت و موجودی محصولات هنوز آزمایشی است.',
     },
     wishlist: {
       kicker: 'انتخاب‌های ذخیره‌شده',
@@ -450,7 +454,9 @@ export const SHOP_TRANSLATIONS: Record<Locale, ShopTranslation> = {
       profileHeading: 'اطلاعات شخصی و نشانی پیش‌فرض',
       saveProfileLabel: 'ذخیره اطلاعات پروفایل',
       profileSavedLabel: 'اطلاعات پروفایل با موفقیت ذخیره شد.',
-      profileNote: 'اطلاعات پروفایل هم‌اکنون به‌صورت محلی ذخیره می‌شوند تا اتصال جدول پروفایل‌ها فعال شود.',
+      profileNote: 'اطلاعات این بخش پس از ورود به حساب، به‌صورت دائمی در Firebase ذخیره می‌شوند.',
+      profileSignInRequired: 'برای ذخیره دائمی اطلاعات، ابتدا با حساب Google وارد شوید.',
+      profileSaveError: 'ذخیره اطلاعات انجام نشد. اتصال اینترنت و دسترسی Firebase را بررسی کنید.',
       quickLinksHeading: 'دسترسی سریع',
       recentOrdersHeading: 'آخرین سفارش‌های نمایشی',
     },
@@ -628,6 +634,7 @@ export const SHOP_TRANSLATIONS: Record<Locale, ShopTranslation> = {
       noPaymentNoticeTitle: 'No online payment required',
       noPaymentNoticeBody:
         'Because Persian carpet prices fluctuate and availability requires verification, ARIA CARPET does not process online card payments. Your order is recorded as "Pending Confirmation" for team review.',
+      submitError: 'The order could not be saved. Check your connection and Firestore access, then try again.',
       customerHeading: 'Customer & delivery details',
       summaryHeading: 'Order summary',
       fields: {
@@ -655,12 +662,12 @@ export const SHOP_TRANSLATIONS: Record<Locale, ShopTranslation> = {
       statusLabel: 'Order status',
       viewOrdersLabel: 'View my orders',
       trackOrderLabel: 'Track this order',
-      demoModeNote: 'Note: Demo orders are stored locally in this browser until the production orders database table is connected.',
+      demoModeNote: 'Your order request and contact details are saved to your Firebase account. Product prices and stock are still demo data, and online payment is not enabled.',
     },
     orders: {
       kicker: 'Order history',
       title: 'My Orders',
-      description: 'Review demonstration orders submitted in this browser and check their status.',
+      description: 'Review order requests saved to your account and check their status.',
       emptyTitle: 'No orders submitted yet',
       emptyDescription: 'Orders submitted through checkout will appear here with their reference number.',
       referenceLabel: 'Reference',
@@ -686,10 +693,10 @@ export const SHOP_TRANSLATIONS: Record<Locale, ShopTranslation> = {
       description: 'Enter your order reference number (e.g. ARIA-20261226-XXXXXX).',
       inputPlaceholder: 'Enter order reference number...',
       searchButtonLabel: 'Check status',
-      notFoundMessage: 'No order matching that reference number was found in this browser.',
+      notFoundMessage: 'No order matching that reference number was found in your account.',
       timelineHeading: 'Order progress',
       orderDetailsHeading: 'Order details',
-      demoStorageNote: 'Currently, shop orders operate in local demo mode pending production database integration.',
+      demoStorageNote: 'Order requests are saved to your Firebase account; product prices and inventory are still demonstration data.',
     },
     wishlist: {
       kicker: 'Saved favorites',
@@ -713,7 +720,9 @@ export const SHOP_TRANSLATIONS: Record<Locale, ShopTranslation> = {
       profileHeading: 'Personal information & default address',
       saveProfileLabel: 'Save profile details',
       profileSavedLabel: 'Profile details saved.',
-      profileNote: 'Profile edits are currently saved locally until the production profiles table is connected.',
+      profileNote: 'Profile details are stored securely in your Firebase account after sign-in.',
+      profileSignInRequired: 'Sign in with Google to save your profile permanently.',
+      profileSaveError: 'Your profile could not be saved. Check your connection and Firebase access.',
       quickLinksHeading: 'Quick links',
       recentOrdersHeading: 'Recent demo orders',
     },
@@ -891,6 +900,7 @@ export const SHOP_TRANSLATIONS: Record<Locale, ShopTranslation> = {
       noPaymentNoticeTitle: 'دون دفع إلكتروني',
       noPaymentNoticeBody:
         'نظراً لتغير أسعار السجاد والحاجة للتحقق من التوفر، لا يوفر آريا كاربت الدفع الإلكتروني حالياً. لا نطلب أي بيانات بطاقات بنكية ويُسجّل طلبك بحالة «بانتظار التأكيد».',
+      submitError: 'تعذر حفظ الطلب. تحقق من الاتصال وإمكانية الوصول إلى Firestore ثم حاول مجدداً.',
       customerHeading: 'بيانات العميل والتوصيل',
       summaryHeading: 'ملخص الطلب',
       fields: {
@@ -918,7 +928,7 @@ export const SHOP_TRANSLATIONS: Record<Locale, ShopTranslation> = {
       statusLabel: 'حالة الطلب',
       viewOrdersLabel: 'عرض طلباتي',
       trackOrderLabel: 'تتبع الطلب',
-      demoModeNote: 'ملاحظة: تُحفظ الطلبات التجريبية محلياً في المتصفح لحين ربط جدول الطلبات في قاعدة البيانات.',
+      demoModeNote: 'تم حفظ طلبك وبيانات التواصل في حساب Firebase. لا تزال الأسعار والمخزون تجريبيين والدفع الإلكتروني غير مفعّل.',
     },
     orders: {
       kicker: 'سجل الطلبات',
@@ -949,10 +959,10 @@ export const SHOP_TRANSLATIONS: Record<Locale, ShopTranslation> = {
       description: 'أدخل الرقم المرجعي لطلبك (مثال: ARIA-20261226-XXXXXX).',
       inputPlaceholder: 'أدخل الرقم المرجعي للطلب...',
       searchButtonLabel: 'التحقق من الحالة',
-      notFoundMessage: 'لم يتم العثور على طلب مطابق لهذا الرقم في هذا المتصفح.',
+      notFoundMessage: 'لم يتم العثور على طلب مطابق لهذا الرقم في حسابك.',
       timelineHeading: 'مراحل الطلب',
       orderDetailsHeading: 'تفاصيل الطلب',
-      demoStorageNote: 'تعمل طلبات المتجر حالياً في الوضع التجريبي المحلي لحين ربط قاعدة البيانات.',
+      demoStorageNote: 'تُحفظ طلباتك في حساب Firebase؛ لكن أسعار المنتجات والمخزون ما زالت تجريبية.',
     },
     wishlist: {
       kicker: 'الاختيارات المحفوظة',
@@ -976,7 +986,9 @@ export const SHOP_TRANSLATIONS: Record<Locale, ShopTranslation> = {
       profileHeading: 'البيانات الشخصية والعنوان الافتراضي',
       saveProfileLabel: 'حفظ البيانات',
       profileSavedLabel: 'تم حفظ بيانات الملف الشخصي.',
-      profileNote: 'تُحفظ بيانات الملف الشخصي محلياً حالياً لحين ربط جدول profiles.',
+      profileNote: 'تُحفظ بيانات الملف الشخصي بشكل دائم في حساب Firebase بعد تسجيل الدخول.',
+      profileSignInRequired: 'سجّل الدخول باستخدام Google لحفظ ملفك الشخصي بشكل دائم.',
+      profileSaveError: 'تعذر حفظ البيانات. تحقق من الاتصال وإمكانية الوصول إلى Firebase.',
       quickLinksHeading: 'روابط سريعة',
       recentOrdersHeading: 'أحدث الطلبات التجريبية',
     },
