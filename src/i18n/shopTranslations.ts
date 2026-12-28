@@ -122,6 +122,7 @@ export interface ShopTranslation {
     description: string;
     noPaymentNoticeTitle: string;
     noPaymentNoticeBody: string;
+    submitError: string;
     customerHeading: string;
     summaryHeading: string;
     fields: {
@@ -199,6 +200,8 @@ export interface ShopTranslation {
     saveProfileLabel: string;
     profileSavedLabel: string;
     profileNote: string;
+    profileSignInRequired: string;
+    profileSaveError: string;
     quickLinksHeading: string;
     recentOrdersHeading: string;
   };
@@ -365,6 +368,7 @@ export const SHOP_TRANSLATIONS: Record<Locale, ShopTranslation> = {
       noPaymentNoticeTitle: 'بدون پرداخت آنلاین',
       noPaymentNoticeBody:
         'در آریا کارپت به‌دلیل نوسان قیمت فرش و نیاز به تأیید اصالت و موجودی، پرداخت آنلاین فعال نیست. هیچ اطلاعات بانکی دریافت نمی‌شود و سفارش شما با وضعیت «در انتظار تأیید» ثبت خواهد شد.',
+      submitError: 'ذخیره سفارش در پایگاه داده انجام نشد. اتصال اینترنت و دسترسی Firestore را بررسی کنید.',
       customerHeading: 'اطلاعات مشتری و ارسال',
       summaryHeading: 'خلاصه سفارش',
       fields: {
@@ -451,6 +455,8 @@ export const SHOP_TRANSLATIONS: Record<Locale, ShopTranslation> = {
       saveProfileLabel: 'ذخیره اطلاعات پروفایل',
       profileSavedLabel: 'اطلاعات پروفایل با موفقیت ذخیره شد.',
       profileNote: 'اطلاعات این بخش پس از ورود به حساب، به‌صورت دائمی در Firebase ذخیره می‌شوند.',
+      profileSignInRequired: 'برای ذخیره دائمی اطلاعات، ابتدا با حساب Google وارد شوید.',
+      profileSaveError: 'ذخیره اطلاعات انجام نشد. اتصال اینترنت و دسترسی Firebase را بررسی کنید.',
       quickLinksHeading: 'دسترسی سریع',
       recentOrdersHeading: 'آخرین سفارش‌های نمایشی',
     },
@@ -628,6 +634,7 @@ export const SHOP_TRANSLATIONS: Record<Locale, ShopTranslation> = {
       noPaymentNoticeTitle: 'No online payment required',
       noPaymentNoticeBody:
         'Because Persian carpet prices fluctuate and availability requires verification, ARIA CARPET does not process online card payments. Your order is recorded as "Pending Confirmation" for team review.',
+      submitError: 'The order could not be saved. Check your connection and Firestore access, then try again.',
       customerHeading: 'Customer & delivery details',
       summaryHeading: 'Order summary',
       fields: {
@@ -714,6 +721,8 @@ export const SHOP_TRANSLATIONS: Record<Locale, ShopTranslation> = {
       saveProfileLabel: 'Save profile details',
       profileSavedLabel: 'Profile details saved.',
       profileNote: 'Profile details are stored securely in your Firebase account after sign-in.',
+      profileSignInRequired: 'Sign in with Google to save your profile permanently.',
+      profileSaveError: 'Your profile could not be saved. Check your connection and Firebase access.',
       quickLinksHeading: 'Quick links',
       recentOrdersHeading: 'Recent demo orders',
     },
@@ -891,6 +900,7 @@ export const SHOP_TRANSLATIONS: Record<Locale, ShopTranslation> = {
       noPaymentNoticeTitle: 'دون دفع إلكتروني',
       noPaymentNoticeBody:
         'نظراً لتغير أسعار السجاد والحاجة للتحقق من التوفر، لا يوفر آريا كاربت الدفع الإلكتروني حالياً. لا نطلب أي بيانات بطاقات بنكية ويُسجّل طلبك بحالة «بانتظار التأكيد».',
+      submitError: 'تعذر حفظ الطلب. تحقق من الاتصال وإمكانية الوصول إلى Firestore ثم حاول مجدداً.',
       customerHeading: 'بيانات العميل والتوصيل',
       summaryHeading: 'ملخص الطلب',
       fields: {
@@ -977,6 +987,8 @@ export const SHOP_TRANSLATIONS: Record<Locale, ShopTranslation> = {
       saveProfileLabel: 'حفظ البيانات',
       profileSavedLabel: 'تم حفظ بيانات الملف الشخصي.',
       profileNote: 'تُحفظ بيانات الملف الشخصي بشكل دائم في حساب Firebase بعد تسجيل الدخول.',
+      profileSignInRequired: 'سجّل الدخول باستخدام Google لحفظ ملفك الشخصي بشكل دائم.',
+      profileSaveError: 'تعذر حفظ البيانات. تحقق من الاتصال وإمكانية الوصول إلى Firebase.',
       quickLinksHeading: 'روابط سريعة',
       recentOrdersHeading: 'أحدث الطلبات التجريبية',
     },
