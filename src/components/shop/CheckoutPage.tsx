@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { AlertCircle, CheckCircle2, Info, Loader2 } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
+import { useAuth } from '../../context/AuthContext';
 import { useLocale } from '../../i18n/LocaleContext';
 import { SHOP_TRANSLATIONS } from '../../i18n/shopTranslations';
 import type { Order } from '../../types/commerce';
@@ -10,6 +11,7 @@ import { Container } from '../ui/Container';
 import { SectionHeading } from '../ui/SectionHeading';
 
 export function CheckoutPage() {
+  const { user, signInWithGoogle } = useAuth();
   const { locale } = useLocale();
   const st = SHOP_TRANSLATIONS[locale];
   const { cartItems, cartCount, cartSubtotalUsd, isCartStockValid, profile, submitDemoOrder } =
@@ -36,6 +38,10 @@ export function CheckoutPage() {
     event.preventDefault();
     if (submitting) return;
     setError(null);
+    if (!user) {
+      await signInWithGoogle();
+      return;
+    }
 
     if (cartItems.length === 0) {
       setError(st.checkout.emptyCartNote);
@@ -187,6 +193,7 @@ export function CheckoutPage() {
           <div>
             <p className="font-semibold text-[#141413]">{st.checkout.noPaymentNoticeTitle}</p>
             <p className="mt-1 leading-[1.75]">{st.checkout.noPaymentNoticeBody}</p>
+            <p className="mt-2 leading-[1.75]">{user ? 'با ثبت سفارش، درخواست در حساب کاربری شما ذخیره می‌شود.' : 'برای ثبت و مشاهده دائمی سفارش، ابتدا با حساب Google وارد شوید.'}</p>
           </div>
         </div>
 
@@ -415,7 +422,7 @@ export function CheckoutPage() {
               >
                 {submitting && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
                 <span>
-                  {submitting ? st.checkout.submittingLabel : st.checkout.submitOrderLabel}
+                  {submitting ? st.checkout.submittingLabel : !user ? 'ورود با Google و ثبت سفارش' : st.checkout.submitOrderLabel}
                 </span>
               </button>
 
