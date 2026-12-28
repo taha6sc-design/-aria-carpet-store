@@ -1,41 +1,45 @@
+import { doc, getDoc, setDoc } from 'firebase/firestore';
+import { db } from '../lib/firebase';
 import type { Profile } from '../types/commerce';
 
-const PROFILE_STORAGE_PREFIX = 'aria-carpet-profile-v1:';
-
 /**
- * Customer profile service layer.
- * Uses authenticated Firebase Auth identity when signed in, and persists editable profile drafts
- * locally until the Firestore `profiles` collection rules & backend sync are enabled.
+ * Customer profiles are stored in Firestore under the authenticated Firebase UID.
+ * Guest profile drafts remain local to the current browser and are never treated as
+ * a durable customer account.
  */
 export const customersService = {
-  loadProfile(uid: string | null): Profile | null {
-    if (typeof window === 'undefined') return null;
-    const key = `${PROFILE_STORAGE_PREFIX}${uid ?? 'guest'}`;
-    try {
-      const raw = window.localStorage.getItem(key);
-      if (!raw) return null;
-      return JSON.parse(raw) as Profile;
-    } catch {
-      return null;
-    }
+  async loadProfile(uid: string | null): Promise<Profile | null> {
+    if (!uid) return null;
+    const snapshot = await getDoc(doc(db, 'profiles', uid));
+    if (!snapshot.exists()) return null;
+    const data = snapshot.data();
+    return {
+      id: uid,
+      firstName: String(data.firstName ?? ''),
+      lastName: String(data.lastName ?? ''),
+      phoneNumber: String(data.phoneNumber ?? ''),
+      email: String(data.email ?? ''),
+      country: String(data.country ?? ''),
+      city: String(data.city ?? ''),
+      address: String(data.address ?? ''),
+      role: 'customer',
+      updatedAt: String(data.updatedAt ?? ''),
+    };
   },
 
-  saveProfile(profile: Profile, uid: string | null): Profile {
+  async saveProfile(
+    profile: Omit<Profile, 'role'>,
+    uid: string | null
+  ): Promise<Profile> {
+    if (!uid) throw new Error('AUTH_REQUIRED');
     const next: Profile = {
       ...profile,
-      id: uid ?? 'guest',
+      id: uid,
+      role: 'customer',
       updatedAt: new Date().toISOString(),
     };
-    if (typeof window !== 'undefined') {
-      try {
-        window.localStorage.setItem(
-          `${PROFILE_STORAGE_PREFIX}${uid ?? 'guest'}`,
-          JSON.stringify(next)
-        );
-      } catch {
-        // Ignore quota errors
-      }
-    }
+    const { role: _ignoredRole, ...safeData } = next;
+    await setDoc(doc(db, 'profiles', uid), safeData, { merge: true });
     return next;
   },
 };
