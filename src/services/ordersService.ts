@@ -2,7 +2,6 @@ import {
   collection,
   doc,
   getDocs,
-  orderBy,
   query,
   setDoc,
   updateDoc,
@@ -49,10 +48,10 @@ export const ordersService = {
   async listForUser(uid: string, isAdmin = false): Promise<Order[]> {
     const ordersRef = collection(db, 'orders');
     const q = isAdmin
-      ? query(ordersRef, orderBy('createdAt', 'desc'))
-      : query(ordersRef, where('customerId', '==', uid), orderBy('createdAt', 'desc'));
+      ? query(ordersRef)
+      : query(ordersRef, where('customerId', '==', uid));
     const snapshot = await getDocs(q);
-    return snapshot.docs.map((entry) => entry.data() as Order);
+    return snapshot.docs.map((entry) => entry.data() as Order).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   },
 
   async createOrderRequest(input: SubmitOrderInput): Promise<Order> {
