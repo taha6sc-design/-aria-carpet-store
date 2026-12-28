@@ -118,7 +118,7 @@ export interface OrderItem {
 export interface Order {
   id: string;
   referenceNumber: string;
-  customerId: string | null;
+  customerId: string;
   customerFirstName: string;
   customerLastName: string;
   phoneNumber: string;
