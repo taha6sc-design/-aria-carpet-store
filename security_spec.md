@@ -9,7 +9,7 @@
 2. **Signed-in Non-Admin User**:
    - Same restrictions as Public Visitor for `/quoteRequests` and uploaded images.
    - Can `get` only `/admins/{request.auth.uid}` (their own admin record check), never `list` or write.
-3. **Authorized Admin (`email_verified == true` AND (`email == 'taha6sc@gmail.com'` OR exists `/admins/{uid}`))**:
+3. **Authorized Admin (`email_verified == true` AND (`email == 'taha6sc@gmail.com'` OR `/admins/{uid}` exists with `role == 'admin'`))**:
    - Can `get`, `list`, `update`, and `delete` `/quoteRequests/{requestId}`.
    - On `update`, may modify ONLY `status`, `adminNotes`, and `updatedAt` (with `updatedAt == request.time`).
    - Can retrieve and delete private uploaded carpet images via `/api/quote-images/:id` using a verified Firebase ID token in the `Authorization: Bearer` header.
@@ -23,6 +23,16 @@
 - **Immutable Initial Workflow State**: Customer submissions must arrive with `status == 'new'`, `adminNotes == ''`, and server-enforced `createdAt == updatedAt == request.time`.
 - **No Mass Assignment / Shadow Keys**: Exact `hasAll` and `hasOnly` key checks on both documents and image metadata items.
 - **Verified Email Enforcement**: Admin authorization always checks `email_verified == true` to prevent email-spoofing attacks.
+
+## Customer Data Authorization
+
+- Authenticated customers may read and update only `profiles/{theirUid}`.
+- Profile documents cannot assign or change an admin role.
+- Authenticated customers may create only their own order requests.
+- Customers may read only their own order documents; admin users may read all.
+- Customers cannot change order prices, line items, addresses, or statuses after submission.
+- Only verified admins may change order status.
+- Order requests are explicitly demo-only until catalog pricing, inventory, and payment are server-authoritative.
 
 ## Dirty Dozen Adversarial Test Cases
 1. Unauthenticated `list` on `/quoteRequests` -> **DENY**
