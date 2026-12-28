@@ -168,7 +168,7 @@ export function AccountPage() {
               <h2 className="font-display text-[22px] text-[#141413]">
                 {st.account.profileHeading}
               </h2>
-              <p className="mt-1.5 text-[12px] text-[#6B655B]">{user ? 'اطلاعات این بخش در حساب کاربری Firebase ذخیره می‌شود.' : 'برای ذخیره دائمی اطلاعات، ابتدا وارد حساب Google شوید.'}</p>
+              <p className="mt-1.5 text-[12px] text-[#6B655B]">{user ? st.account.profileNote : st.account.signedOutNote}</p>
 
               <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
