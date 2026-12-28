@@ -396,7 +396,7 @@ export const SHOP_TRANSLATIONS: Record<Locale, ShopTranslation> = {
       statusLabel: 'وضعیت سفارش',
       viewOrdersLabel: 'مشاهده سفارش‌های من',
       trackOrderLabel: 'پیگیری سفارش',
-      demoModeNote: 'توجه: این سفارش در حالت نمایشی در مرورگر ذخیره شده و هنوز به پایگاه داده نهایی سفارش‌ها متصل نشده است.',
+      demoModeNote: 'درخواست سفارش و اطلاعات تماس شما در حساب Firebase ذخیره شده‌اند؛ اما قیمت و موجودی محصولات آزمایشی است و پرداخت آنلاین فعال نیست.',
     },
     orders: {
       kicker: 'سوابق سفارش',
@@ -662,7 +662,7 @@ export const SHOP_TRANSLATIONS: Record<Locale, ShopTranslation> = {
       statusLabel: 'Order status',
       viewOrdersLabel: 'View my orders',
       trackOrderLabel: 'Track this order',
-      demoModeNote: 'Note: Demo orders are stored locally in this browser until the production orders database table is connected.',
+      demoModeNote: 'Your order request and contact details are saved to your Firebase account. Product prices and stock are still demo data, and online payment is not enabled.',
     },
     orders: {
       kicker: 'Order history',
@@ -928,7 +928,7 @@ export const SHOP_TRANSLATIONS: Record<Locale, ShopTranslation> = {
       statusLabel: 'حالة الطلب',
       viewOrdersLabel: 'عرض طلباتي',
       trackOrderLabel: 'تتبع الطلب',
-      demoModeNote: 'ملاحظة: تُحفظ الطلبات التجريبية محلياً في المتصفح لحين ربط جدول الطلبات في قاعدة البيانات.',
+      demoModeNote: 'تم حفظ طلبك وبيانات التواصل في حساب Firebase. لا تزال الأسعار والمخزون تجريبيين والدفع الإلكتروني غير مفعّل.',
     },
     orders: {
       kicker: 'سجل الطلبات',
