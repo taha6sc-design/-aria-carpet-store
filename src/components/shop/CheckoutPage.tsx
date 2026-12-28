@@ -38,11 +38,6 @@ export function CheckoutPage() {
     event.preventDefault();
     if (submitting) return;
     setError(null);
-    if (!user) {
-      await signInWithGoogle();
-      return;
-    }
-
     if (cartItems.length === 0) {
       setError(st.checkout.emptyCartNote);
       return;
@@ -73,6 +68,11 @@ export function CheckoutPage() {
 
     if (email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
       setError(st.checkout.validationEmail);
+      return;
+    }
+
+    if (!user) {
+      await signInWithGoogle();
       return;
     }
 
