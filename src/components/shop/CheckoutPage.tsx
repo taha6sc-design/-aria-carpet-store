@@ -49,7 +49,7 @@ export function CheckoutPage() {
     }
 
     if (!isCartStockValid) {
-      setError(st.checkout.submitError);
+      setError(st.checkout.stockError);
       return;
     }
 
@@ -91,7 +91,7 @@ export function CheckoutPage() {
       });
       setConfirmedOrder(order);
     } catch {
-      setError(st.checkout.stockError);
+      setError(st.checkout.submitError);
     } finally {
       setSubmitting(false);
     }
