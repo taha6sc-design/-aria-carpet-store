@@ -49,7 +49,7 @@ export function CheckoutPage() {
     }
 
     if (!isCartStockValid) {
-      setError(st.checkout.stockError);
+      setError(st.checkout.submitError);
       return;
     }
 
