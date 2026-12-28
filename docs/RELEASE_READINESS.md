@@ -10,9 +10,9 @@ Updated: 2026-12-28
 - The repository contains server-side magic-byte validation for JPEG, PNG, and WEBP uploads, plus a 5 MB limit and path confinement.
 - Quote uploads are stored under the service-local `data/quote-uploads` directory.
 - The upload rate limiter is process-local and in-memory.
-- Product catalog reads use `DEMO_PRODUCTS`.
-- Cart, wishlist, customer profile, and demo orders use browser localStorage.
-- Checkout creates a demo order and explicitly marks it as demo.
+- Product catalog reads still use `DEMO_PRODUCTS`.
+- Customer profiles and demo order requests are now persisted in Firestore for authenticated customers. Cart and wishlist remain browser-local; catalog prices and inventory are still demo data.
+- Checkout creates a Firestore-backed order request and explicitly marks it as demo.
 - Firestore rules in the repository now include owner-scoped `profiles` and `orders` rules, but these rules have not yet been deployed or tested against the live Firebase project.
 - No executable Firebase Rules test suite was found in the inspected package scripts/dependencies.
 
@@ -34,5 +34,13 @@ Updated: 2026-12-28
 - Business decisions: final product catalog, prices/currency, shipping regions/cost rules, return policy, and notification channels.
 - Render persistent storage or external object-storage credentials if Firebase Storage is not selected.
 
-## Customer persistence implementation in this branch\n\n- Signed-in customers load and save `profiles/{uid}` documents in Firestore. The profile role is not client-writable.\n- Checkout requires Google sign-in before creating an order request.\n- Order requests are stored in `orders/{orderId}`, linked to the authenticated UID. Customers can read only their own orders; only admins can update status.\n- Orders remain explicitly marked `isDemo: true` because catalog prices and inventory are still demonstration data. This is not a paid order workflow.\n- `firebase.json` and `.firebaserc` were added so the repository points Firebase CLI at the correct project and rules file. Deploying the rules still requires an authorized Firebase CLI/Console action.\n\n## Release gate
+## Customer persistence implementation in this branch
+
+- Signed-in customers load and save `profiles/{uid}` documents in Firestore. The profile role is not client-writable.
+- Checkout requires Google sign-in before creating an order request.
+- Order requests are stored in `orders/{orderId}`, linked to the authenticated UID. Customers can read only their own orders; only admins can update status.
+- Orders remain explicitly marked `isDemo: true` because catalog prices and inventory are still demonstration data. This is not a paid order workflow.
+- `firebase.json` and `.firebaserc` were added so the repository points Firebase CLI at the correct project and rules file. Deploying the rules still requires an authorized Firebase CLI/Console action.
+
+## Release gate
 Do not represent checkout as accepting real payments or orders until the server-side order and payment workflow is implemented and verified. Do not merge this branch or deploy it to production until the branch build, type-check, tests, and preview smoke tests pass.
