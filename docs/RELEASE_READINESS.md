@@ -42,5 +42,11 @@ Updated: 2026-12-28
 - Orders remain explicitly marked `isDemo: true` because catalog prices and inventory are still demonstration data. This is not a paid order workflow.
 - `firebase.json` and `.firebaserc` were added so the repository points Firebase CLI at the correct project and rules file. Deploying the rules still requires an authorized Firebase CLI/Console action.
 
+## Activating customer persistence
+
+After the PR is reviewed and merged, publish the repository's `firestore.rules` to the Firebase project `ariacarpet-a0dbc-c19db`. In Firebase Console, open Firestore Database → Rules, replace the editor contents with the repository file, and click Publish. Then test with two separate Google accounts: each account must save/read its own profile and orders, and must be denied access to the other account's records. Do not enable checkout publicly until this test passes.
+
+The repository now includes a GitHub Actions workflow that runs the Bun production build and TypeScript check on pull requests. Firebase Emulator rule tests and payment integration remain separate release gates.
+
 ## Release gate
 Do not represent checkout as accepting real payments or orders until the server-side order and payment workflow is implemented and verified. Do not merge this branch or deploy it to production until the branch build, type-check, tests, and preview smoke tests pass.
