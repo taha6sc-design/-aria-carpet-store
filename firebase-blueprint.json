@@ -52,106 +52,34 @@
           "minLength": 18,
           "maxLength": 18
         },
-        "firstName": {
-          "type": "string",
-          "description": "Customer first name.",
-          "minLength": 1,
-          "maxLength": 100
-        },
-        "lastName": {
-          "type": "string",
-          "description": "Customer last name.",
-          "minLength": 1,
-          "maxLength": 100
-        },
-        "phoneNumber": {
-          "type": "string",
-          "description": "Customer contact phone number.",
-          "minLength": 5,
-          "maxLength": 40
-        },
-        "country": {
-          "type": "string",
-          "description": "Customer country (optional).",
-          "minLength": 0,
-          "maxLength": 100
-        },
+        "firstName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "lastName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "phoneNumber": { "type": "string", "minLength": 5, "maxLength": 40 },
+        "country": { "type": "string", "minLength": 0, "maxLength": 100 },
         "preferredContactMethod": {
           "type": "string",
-          "description": "Preferred contact channel (optional).",
           "enum": ["", "phone", "telegram", "whatsapp", "email"]
         },
-        "carpetNameOrDesign": {
-          "type": "string",
-          "description": "Carpet name or design pattern (optional).",
-          "minLength": 0,
-          "maxLength": 160
-        },
-        "carpetType": {
-          "type": "string",
-          "description": "Carpet type/category (optional).",
-          "minLength": 0,
-          "maxLength": 100
-        },
-        "dimensions": {
-          "type": "string",
-          "description": "Requested dimensions or size (optional).",
-          "minLength": 0,
-          "maxLength": 100
-        },
-        "material": {
-          "type": "string",
-          "description": "Preferred carpet material (optional).",
-          "minLength": 0,
-          "maxLength": 100
-        },
-        "preferredQuantity": {
-          "type": "string",
-          "description": "Requested quantity (optional).",
-          "minLength": 0,
-          "maxLength": 40
-        },
-        "additionalDetails": {
-          "type": "string",
-          "description": "Additional customer notes (optional).",
-          "minLength": 0,
-          "maxLength": 2000
-        },
+        "carpetNameOrDesign": { "type": "string", "minLength": 0, "maxLength": 160 },
+        "carpetType": { "type": "string", "minLength": 0, "maxLength": 100 },
+        "dimensions": { "type": "string", "minLength": 0, "maxLength": 100 },
+        "material": { "type": "string", "minLength": 0, "maxLength": 100 },
+        "preferredQuantity": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "additionalDetails": { "type": "string", "minLength": 0, "maxLength": 2000 },
         "images": {
           "type": "array",
-          "description": "One to six validated carpet image references stored outside Firestore.",
           "minItems": 1,
           "maxItems": 6,
-          "items": {
-            "$ref": "#/entities/QuoteImageRef"
-          }
+          "items": { "$ref": "#/entities/QuoteImageRef" }
         },
         "status": {
           "type": "string",
-          "description": "Workflow state of the quote inquiry.",
           "enum": ["new", "under_review", "quoted", "completed", "rejected"]
         },
-        "adminNotes": {
-          "type": "string",
-          "description": "Private internal administrative notes.",
-          "minLength": 0,
-          "maxLength": 3000
-        },
-        "locale": {
-          "type": "string",
-          "description": "Language used when submitting the inquiry.",
-          "enum": ["fa", "en", "ar"]
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server-assigned submission timestamp."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server-assigned last modification timestamp."
-        }
+        "adminNotes": { "type": "string", "minLength": 0, "maxLength": 3000 },
+        "locale": { "type": "string", "enum": ["fa", "en", "ar"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
         "inquiryCode",
@@ -180,42 +108,268 @@
       "description": "Authorized ARIA CARPET administrator profile granting dashboard access.",
       "type": "object",
       "properties": {
-        "email": {
-          "type": "string",
-          "format": "email",
-          "minLength": 3,
-          "maxLength": 200
-        },
-        "displayName": {
-          "type": "string",
-          "minLength": 0,
-          "maxLength": 120
-        },
-        "role": {
-          "type": "string",
-          "enum": ["admin"]
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        }
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 200 },
+        "displayName": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["admin"] },
+        "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["email", "displayName", "role", "createdAt"],
+      "additionalProperties": false
+    },
+    "LocalizedText": {
+      "title": "LocalizedText",
+      "description": "Multilingual text map supporting Persian (fa), English (en), and Arabic (ar).",
+      "type": "object",
+      "properties": {
+        "fa": { "type": "string", "minLength": 0, "maxLength": 4000 },
+        "en": { "type": "string", "minLength": 0, "maxLength": 4000 },
+        "ar": { "type": "string", "minLength": 0, "maxLength": 4000 }
+      },
+      "required": ["fa", "en", "ar"]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "Hierarchical carpet category or subcategory managed by ARIA CARPET admins.",
+      "type": "object",
+      "properties": {
+        "slug": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,118}[a-z0-9]$",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "parentId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "name": { "$ref": "#/entities/LocalizedText" },
+        "description": { "$ref": "#/entities/LocalizedText" },
+        "sortOrder": { "type": "integer", "minimum": 0, "maximum": 10000 },
+        "isActive": { "type": "boolean" },
+        "imageUrl": { "type": "string", "minLength": 0, "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["slug", "parentId", "name", "description", "sortOrder", "isActive", "imageUrl", "createdAt", "updatedAt"],
+      "additionalProperties": false
+    },
+    "ProductImage": {
+      "title": "ProductImage",
+      "description": "Reference to a carpet image stored permanently in Firebase Storage.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "url": { "type": "string", "pattern": "^https://", "minLength": 10, "maxLength": 1000 },
+        "storagePath": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "alt": { "type": "string", "minLength": 0, "maxLength": 200 },
+        "sortOrder": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "isPrimary": { "type": "boolean" }
+      },
+      "required": ["id", "url", "storagePath", "alt", "sortOrder", "isPrimary"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Real carpet catalog item stored in Firestore with independent Toman and USD pricing.",
+      "type": "object",
+      "properties": {
+        "sku": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "slug": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,138}[a-z0-9]$",
+          "minLength": 2,
+          "maxLength": 140
+        },
+        "categoryId": { "type": "string", "minLength": 8, "maxLength": 128 },
+        "subcategoryId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "name": { "$ref": "#/entities/LocalizedText" },
+        "description": { "$ref": "#/entities/LocalizedText" },
+        "mainImageUrl": { "type": "string", "minLength": 0, "maxLength": 1000 },
+        "images": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 12,
+          "items": { "$ref": "#/entities/ProductImage" }
+        },
+        "material": { "$ref": "#/entities/LocalizedText" },
+        "materialCategory": {
+          "type": "string",
+          "enum": ["wool", "silk", "wool_silk", "acrylic", "polyester", "mixed"]
+        },
+        "color": { "$ref": "#/entities/LocalizedText" },
+        "pattern": { "type": "string", "minLength": 0, "maxLength": 140 },
+        "reedCount": { "type": "string", "minLength": 0, "maxLength": 60 },
+        "density": { "type": "string", "minLength": 0, "maxLength": 60 },
+        "dimensionsLabel": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "widthCm": { "type": "number", "minimum": 0, "maximum": 5000 },
+        "lengthCm": { "type": "number", "minimum": 0, "maximum": 5000 },
+        "dimensionCategory": {
+          "type": "string",
+          "enum": ["small", "medium", "large", "oversize"]
+        },
+        "priceToman": { "type": "integer", "minimum": 0, "maximum": 50000000000 },
+        "priceUsd": { "type": "number", "minimum": 0, "maximum": 5000000 },
+        "stockQuantity": { "type": "integer", "minimum": 0, "maximum": 100000 },
+        "availability": {
+          "type": "string",
+          "enum": ["in_stock", "low_stock", "made_to_order", "out_of_stock"]
+        },
+        "isActive": { "type": "boolean" },
+        "featured": { "type": "boolean" },
+        "badge": {
+          "type": "string",
+          "enum": ["none", "featured", "discount"]
+        },
+        "discountLabel": { "type": "string", "minLength": 0, "maxLength": 60 },
+        "isDemo": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "sku",
+        "slug",
+        "categoryId",
+        "subcategoryId",
+        "name",
+        "description",
+        "mainImageUrl",
+        "images",
+        "material",
+        "materialCategory",
+        "color",
+        "pattern",
+        "reedCount",
+        "density",
+        "dimensionsLabel",
+        "widthCm",
+        "lengthCm",
+        "dimensionCategory",
+        "priceToman",
+        "priceUsd",
+        "stockQuantity",
+        "availability",
+        "isActive",
+        "featured",
+        "badge",
+        "discountLabel",
+        "isDemo",
+        "createdAt",
+        "updatedAt"
+      ],
+      "additionalProperties": false
+    },
+    "StoreContactSettings": {
+      "title": "StoreContactSettings",
+      "description": "Admin-managed real contact details shown after English/Arabic offline order submission.",
+      "type": "object",
+      "properties": {
+        "phone": { "type": "string", "minLength": 0, "maxLength": 60 },
+        "whatsapp": { "type": "string", "minLength": 0, "maxLength": 100 },
+        "telegram": { "type": "string", "minLength": 0, "maxLength": 100 },
+        "email": { "type": "string", "minLength": 0, "maxLength": 160 },
+        "instagram": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "workingHours": { "$ref": "#/entities/LocalizedText" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["phone", "whatsapp", "telegram", "email", "instagram", "workingHours", "updatedAt"],
+      "additionalProperties": false
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Customer order record with immutable currency/payment method snapshot locked at order creation time.",
+      "type": "object",
+      "properties": {
+        "trackingCode": { "type": "string", "pattern": "^ARIA-[0-9]{8}-[A-HJ-NP-Z2-9]{8}$" },
+        "customerId": { "type": ["string", "null"] },
+        "customerFirstName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "customerLastName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "phoneNumber": { "type": "string", "minLength": 5, "maxLength": 40 },
+        "email": { "type": "string", "minLength": 0, "maxLength": 160 },
+        "country": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "city": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "postalCode": { "type": "string", "minLength": 0, "maxLength": 32 },
+        "deliveryAddress": { "type": "string", "minLength": 3, "maxLength": 1000 },
+        "additionalNotes": { "type": "string", "minLength": 0, "maxLength": 1500 },
+        "items": { "type": "array", "minItems": 1, "maxItems": 50 },
+        "locale": { "type": "string", "enum": ["fa", "en", "ar"] },
+        "currency": { "type": "string", "enum": ["IRT", "USD"] },
+        "paymentMethod": { "type": "string", "enum": ["zarinpal", "offline_contact"] },
+        "paymentStatus": { "type": "string", "enum": ["unpaid", "paid", "failed", "not_required"] },
+        "subtotal": { "type": "number", "minimum": 0.01 },
+        "shippingCost": { "type": "number", "minimum": 0 },
+        "discountAmount": { "type": "number", "minimum": 0 },
+        "finalAmount": { "type": "number", "minimum": 0.01 },
+        "status": {
+          "type": "string",
+          "enum": ["pending_confirmation", "pending_review", "under_review", "confirmed", "preparing", "shipped", "delivered", "cancelled", "returned"]
+        },
+        "transactionRef": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "paymentAuthority": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "adminNotes": { "type": "string", "minLength": 0, "maxLength": 3000 },
+        "isDemo": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "trackingCode", "customerId", "customerFirstName", "customerLastName",
+        "phoneNumber", "email", "country", "city", "postalCode",
+        "deliveryAddress", "additionalNotes", "items", "locale", "currency",
+        "paymentMethod", "paymentStatus", "subtotal", "shippingCost",
+        "discountAmount", "finalAmount", "status", "transactionRef",
+        "paymentAuthority", "adminNotes", "isDemo", "createdAt", "updatedAt"
+      ]
+    },
+    "OrderTracking": {
+      "title": "OrderTracking",
+      "description": "PII-free public order tracking summary keyed by unguessable trackingCode (get-only, list forbidden).",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string", "minLength": 8, "maxLength": 128 },
+        "trackingCode": { "type": "string", "pattern": "^ARIA-[0-9]{8}-[A-HJ-NP-Z2-9]{8}$" },
+        "locale": { "type": "string", "enum": ["fa", "en", "ar"] },
+        "currency": { "type": "string", "enum": ["IRT", "USD"] },
+        "paymentMethod": { "type": "string", "enum": ["zarinpal", "offline_contact"] },
+        "paymentStatus": { "type": "string", "enum": ["unpaid", "paid", "failed", "not_required"] },
+        "status": {
+          "type": "string",
+          "enum": ["pending_confirmation", "pending_review", "under_review", "confirmed", "preparing", "shipped", "delivered", "cancelled", "returned"]
+        },
+        "finalAmount": { "type": "number", "minimum": 0.01 },
+        "itemsSummary": { "type": "array", "minItems": 1, "maxItems": 50 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "orderId", "trackingCode", "locale", "currency", "paymentMethod",
+        "paymentStatus", "status", "finalAmount", "itemsSummary", "createdAt", "updatedAt"
+      ],
       "additionalProperties": false
     }
   },
   "firestore": {
     "/quoteRequests/{requestId}": {
-      "schema": {
-        "$ref": "#/entities/QuoteRequest"
-      },
+      "schema": { "$ref": "#/entities/QuoteRequest" },
       "description": "Public write-only creation with strict schema/size/status checks; strictly admin-only read, list, update, and delete."
     },
     "/admins/{adminId}": {
-      "schema": {
-        "$ref": "#/entities/AdminUser"
-      },
-      "description": "Authorized administrator registry. Readable only by the matching signed-in user or an existing admin; writable only by existing admins."
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Authorized administrator registry. Readable only by the matching signed-in user or an existing admin; writable only by the primary admin."
+    },
+    "/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/Category" },
+      "description": "Hierarchical carpet categories and subcategories. Active categories are publicly readable; all writes require verified admin access."
+    },
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Real carpet catalog items with independent Toman and USD pricing. Active products are publicly readable; inactive drafts and all mutations require verified admin access."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/StoreContactSettings" },
+      "description": "Publicly readable store contact settings (storeContact); writable only by verified administrators."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Private customer orders. Guest or signed-in create with strict initial payment status lock; read only by order owner or verified admin; status/notes update admin-only."
+    },
+    "/orderTracking/{trackingCode}": {
+      "schema": { "$ref": "#/entities/OrderTracking" },
+      "description": "PII-free public tracking projection keyed by unguessable trackingCode. Single-doc get only; listing is strictly forbidden."
     }
   }
 }

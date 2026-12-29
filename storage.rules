@@ -1,0 +1,53 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && (
+          request.auth.token.email == 'taha6sc@gmail.com'
+          || (
+            firestore.exists(/databases/(default)/documents/admins/$(request.auth.uid))
+            && firestore.get(/databases/(default)/documents/admins/$(request.auth.uid)).data.role == 'admin'
+          )
+        );
+    }
+
+    function isValidProductImageUpload() {
+      return request.resource != null
+        && request.resource.size > 0
+        && request.resource.size <= 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/(jpeg|png|webp)');
+    }
+
+    // Permanent carpet catalog images: publicly viewable, strictly admin-only upload/delete.
+    match /products/{productId}/{fileName} {
+      allow read: if true;
+      allow create, update: if isAdmin()
+        && productId.matches('^[A-Za-z0-9_-]{8,128}$')
+        && fileName.matches('^[A-Za-z0-9_.-]{4,140}$')
+        && isValidProductImageUpload();
+      allow delete: if isAdmin();
+    }
+
+    // Category cover images (optional): publicly viewable, strictly admin-only upload/delete.
+    match /categories/{categoryId}/{fileName} {
+      allow read: if true;
+      allow create, update: if isAdmin()
+        && categoryId.matches('^[A-Za-z0-9_-]{8,128}$')
+        && fileName.matches('^[A-Za-z0-9_.-]{4,140}$')
+        && isValidProductImageUpload();
+      allow delete: if isAdmin();
+    }
+
+    // Default deny everything else
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

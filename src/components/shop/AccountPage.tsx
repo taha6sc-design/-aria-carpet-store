@@ -4,7 +4,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useStore } from '../../context/StoreContext';
 import { useLocale } from '../../i18n/LocaleContext';
 import { SHOP_TRANSLATIONS } from '../../i18n/shopTranslations';
-import { formatDateTime, formatDemoPrice } from '../../utils/format';
+import { formatCurrencyAmount, formatDateTime } from '../../utils/format';
 import { navigateTo } from '../../utils/router';
 import { Container } from '../ui/Container';
 import { SectionHeading } from '../ui/SectionHeading';
@@ -43,6 +43,7 @@ export function AccountPage() {
       email: email.trim(),
       country: country.trim(),
       city: city.trim(),
+      postalCode: profile.postalCode ?? '',
       address: address.trim(),
     });
     setSaved(true);
@@ -270,33 +271,43 @@ export function AccountPage() {
                   {st.account.recentOrdersHeading}
                 </h2>
                 <ul className="mt-4 divide-y divide-[#E5E1D8] text-[13px]">
-                  {orders.slice(0, 3).map((order) => (
-                    <li
-                      key={order.id}
-                      className="flex flex-wrap items-center justify-between gap-3 py-3"
-                    >
-                      <div>
-                        <span dir="ltr" className="font-mono font-medium">
-                          {order.referenceNumber}
-                        </span>
-                        <p className="text-[11px] text-[#6B655B]">
-                          {formatDateTime(order.createdAt, locale)}
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-3">
-                        <span className="tabular-nums font-medium">
-                          {formatDemoPrice(order.totalUsd, locale)}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => navigateTo({ page: 'track', ref: order.referenceNumber })}
-                          className="cursor-pointer border border-[#D6D1C6] px-3 py-1 text-[11px] hover:border-[#141413]"
-                        >
-                          {st.orders.trackActionLabel}
-                        </button>
-                      </div>
-                    </li>
-                  ))}
+                  {orders.slice(0, 3).map((order) => {
+                    const lockedCurrency = order.currency || (order.locale === 'fa' ? 'IRT' : 'USD');
+                    const lockedAmount =
+                      typeof order.finalAmount === 'number' && order.finalAmount > 0
+                        ? order.finalAmount
+                        : lockedCurrency === 'IRT'
+                          ? order.totalToman || 0
+                          : order.totalUsd || 0;
+                    const code = order.trackingCode || order.referenceNumber;
+                    return (
+                      <li
+                        key={order.id}
+                        className="flex flex-wrap items-center justify-between gap-3 py-3"
+                      >
+                        <div>
+                          <span dir="ltr" className="font-mono font-medium">
+                            {code}
+                          </span>
+                          <p className="text-[11px] text-[#6B655B]">
+                            {formatDateTime(order.createdAt, locale)}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-3">
+                          <span className="tabular-nums font-medium">
+                            {formatCurrencyAmount(lockedAmount, lockedCurrency, locale)}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => navigateTo({ page: 'track', ref: code })}
+                            className="cursor-pointer border border-[#D6D1C6] px-3 py-1 text-[11px] hover:border-[#141413]"
+                          >
+                            {st.orders.trackActionLabel}
+                          </button>
+                        </div>
+                      </li>
+                    );
+                  })}
                 </ul>
               </div>
             )}

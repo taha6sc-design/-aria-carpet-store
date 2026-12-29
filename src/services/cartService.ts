@@ -1,11 +1,10 @@
-import type { CartItem } from '../types/commerce';
-import { productsService } from './productsService';
+import type { CartItem, Product } from '../types/commerce';
 
 const CART_STORAGE_KEY = 'aria-carpet-cart-v1';
 
 /**
  * Shopping cart persistence & stock-validation service.
- * Persists locally in localStorage for guests and is ready to sync with a database cart table.
+ * Persists locally in localStorage for guests and is hydrated/validated against live Firestore products.
  */
 export const cartService = {
   load(): CartItem[] {
@@ -17,11 +16,12 @@ export const cartService = {
       if (!Array.isArray(parsed)) return [];
       return parsed.filter(
         (entry): entry is CartItem =>
-          entry &&
+          Boolean(entry) &&
           typeof entry.productId === 'string' &&
+          entry.productId.trim().length > 0 &&
           typeof entry.quantity === 'number' &&
-          entry.quantity >= 1 &&
-          Boolean(productsService.getByIdSync(entry.productId))
+          Number.isFinite(entry.quantity) &&
+          entry.quantity >= 1
       );
     } catch {
       return [];
@@ -46,12 +46,17 @@ export const cartService = {
     }
   },
 
-  validateStock(items: CartItem[]): { valid: boolean; invalidProductIds: string[] } {
+  validateStock(
+    items: CartItem[],
+    catalogProducts: Product[]
+  ): { valid: boolean; invalidProductIds: string[] } {
+    const productMap = new Map(catalogProducts.map((p) => [p.id, p]));
     const invalidProductIds: string[] = [];
     for (const item of items) {
-      const product = productsService.getByIdSync(item.productId);
+      const product = productMap.get(item.productId);
       if (
         !product ||
+        !product.isActive ||
         product.availability === 'out_of_stock' ||
         item.quantity < 1 ||
         item.quantity > product.stockQuantity

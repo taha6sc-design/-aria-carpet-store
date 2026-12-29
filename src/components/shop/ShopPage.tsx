@@ -1,17 +1,17 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Info, Search, SlidersHorizontal, X } from 'lucide-react';
+import { AlertCircle, Loader2, Search, SlidersHorizontal, X } from 'lucide-react';
+import { useStore } from '../../context/StoreContext';
 import { useLocale } from '../../i18n/LocaleContext';
 import { SHOP_TRANSLATIONS } from '../../i18n/shopTranslations';
-import { categoriesService } from '../../services/categoriesService';
-import { productsService } from '../../services/productsService';
+import { filterAndSortProducts } from '../../services/productsService';
 import type {
   DimensionCategory,
   MaterialCategory,
-  Product,
-  ProductQueryFilters,
   ProductSortKey,
 } from '../../types/commerce';
-import { formatNumber } from '../../utils/format';
+import { formatNumber, getLocalizedText } from '../../utils/format';
+import { tr } from '../../utils/localization';
+import { navigateTo } from '../../utils/router';
 import { Container } from '../ui/Container';
 import { SectionHeading } from '../ui/SectionHeading';
 import { ProductCard } from './ProductCard';
@@ -23,64 +23,99 @@ interface ShopPageProps {
 export function ShopPage({ initialCategorySlug }: ShopPageProps) {
   const { locale } = useLocale();
   const st = SHOP_TRANSLATIONS[locale];
-  const categories = useMemo(() => categoriesService.getAllSync(), []);
+  const {
+    catalogProducts,
+    catalogCategories,
+    catalogLoading,
+    catalogError,
+    activeCurrency,
+  } = useStore();
 
-  const initialCategoryId = useMemo(() => {
-    if (!initialCategorySlug) return 'all';
-    return categoriesService.getBySlugSync(initialCategorySlug)?.id ?? 'all';
-  }, [initialCategorySlug]);
+  const mainCategories = useMemo(
+    () =>
+      catalogCategories
+        .filter((c) => !c.parentId)
+        .sort(
+          (a, b) =>
+            a.sortOrder - b.sortOrder ||
+            getLocalizedText(a.name, locale, a.slug).localeCompare(
+              getLocalizedText(b.name, locale, b.slug),
+              locale
+            )
+        ),
+    [catalogCategories, locale]
+  );
+
+  const initialCategoryState = useMemo(() => {
+    if (!initialCategorySlug) return { main: 'all', sub: 'all' };
+    const matched = catalogCategories.find((c) => c.slug === initialCategorySlug);
+    if (!matched) return { main: 'all', sub: 'all' };
+    if (matched.parentId) {
+      return { main: matched.parentId, sub: matched.id };
+    }
+    return { main: matched.id, sub: 'all' };
+  }, [initialCategorySlug, catalogCategories]);
 
   const [search, setSearch] = useState('');
-  const [categoryId, setCategoryId] = useState<string>(initialCategoryId);
+  const [categoryId, setCategoryId] = useState<string>(initialCategoryState.main);
+  const [subcategoryId, setSubcategoryId] = useState<string>(initialCategoryState.sub);
   const [dimensionCategory, setDimensionCategory] = useState<DimensionCategory | 'all'>('all');
   const [materialCategory, setMaterialCategory] = useState<MaterialCategory | 'all'>('all');
-  const [priceRange, setPriceRange] = useState<NonNullable<ProductQueryFilters['priceRange']>>('all');
   const [featuredOnly, setFeaturedOnly] = useState(false);
   const [sort, setSort] = useState<ProductSortKey>('featured');
-  const [products, setProducts] = useState<Product[]>([]);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
 
   useEffect(() => {
-    setCategoryId(initialCategoryId);
-  }, [initialCategoryId]);
+    setCategoryId(initialCategoryState.main);
+    setSubcategoryId(initialCategoryState.sub);
+  }, [initialCategoryState]);
 
-  useEffect(() => {
-    let active = true;
-    void productsService
-      .list(
+  const subcategoriesForSelected = useMemo(() => {
+    if (categoryId === 'all') return [];
+    return catalogCategories
+      .filter((c) => c.parentId === categoryId)
+      .sort(
+        (a, b) =>
+          a.sortOrder - b.sortOrder ||
+          getLocalizedText(a.name, locale, a.slug).localeCompare(
+            getLocalizedText(b.name, locale, b.slug),
+            locale
+          )
+      );
+  }, [catalogCategories, categoryId, locale]);
+
+  const products = useMemo(
+    () =>
+      filterAndSortProducts(
+        catalogProducts,
         {
           search,
           categoryId,
+          subcategoryId,
           dimensionCategory,
           materialCategory,
-          priceRange,
           featuredOnly,
           sort,
         },
         locale
-      )
-      .then((list) => {
-        if (active) setProducts(list);
-      });
-    return () => {
-      active = false;
-    };
-  }, [search, categoryId, dimensionCategory, materialCategory, priceRange, featuredOnly, sort, locale]);
+      ),
+    [catalogProducts, search, categoryId, subcategoryId, dimensionCategory, materialCategory, featuredOnly, sort, locale]
+  );
 
   const hasActiveFilters =
     search.trim() !== '' ||
     categoryId !== 'all' ||
+    subcategoryId !== 'all' ||
     dimensionCategory !== 'all' ||
     materialCategory !== 'all' ||
-    priceRange !== 'all' ||
     featuredOnly;
 
   const clearAllFilters = () => {
     setSearch('');
     setCategoryId('all');
+    setSubcategoryId('all');
     setDimensionCategory('all');
     setMaterialCategory('all');
-    setPriceRange('all');
     setFeaturedOnly(false);
     setSort('featured');
   };
@@ -91,12 +126,16 @@ export function ShopPage({ initialCategorySlug }: ShopPageProps) {
       className="min-h-[calc(100vh-4rem)] border-t border-[#E0DCD3] bg-[#F6F5F1] py-12 text-[#141413] sm:py-16 lg:py-20"
     >
       <Container>
-        {/* Demo catalog transparent banner */}
-        <div className="mb-8 flex items-start gap-3 border border-[#D4C7B2] bg-[#EFECE5] px-4 py-3 text-[13px] text-[#3F392F]">
-          <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#7B6343]" strokeWidth={1.6} aria-hidden="true" />
+        <div className="mb-8 flex flex-wrap items-center justify-between gap-3 border border-[#D4C7B2] bg-[#EFECE5] px-4 py-3 text-[13px] text-[#3F392F]">
           <p>
             <strong className="font-semibold text-[#141413]">{st.demoBanner.title}:</strong>{' '}
-            {st.demoBanner.note}
+            {activeCurrency === 'IRT'
+              ? locale === 'fa'
+                ? 'قیمت‌ها به تومان نمایش داده می‌شوند و پرداخت سفارش از طریق درگاه بانکی زرین‌پال انجام می‌شود.'
+                : st.demoBanner.note
+              : locale === 'ar'
+                ? 'الأسعار معروضة بالدولار الأمريكي (USD) ويتم تسجيل الطلب للمتابعة المباشرة عبر المتجر.'
+                : 'Prices are displayed in USD. International orders are registered for direct follow-up with our store.'}
           </p>
         </div>
 
@@ -107,13 +146,16 @@ export function ShopPage({ initialCategorySlug }: ShopPageProps) {
           tone="light"
         />
 
-        {/* Category Pills Strip */}
+        {/* Main Category Pills Strip */}
         <div className="mt-8 flex flex-wrap gap-2 border-b border-[#D6D1C6] pb-6">
           <button
             type="button"
-            onClick={() => setCategoryId('all')}
+            onClick={() => {
+              setCategoryId('all');
+              setSubcategoryId('all');
+            }}
             aria-pressed={categoryId === 'all'}
-            className={`min-h-[40px] cursor-pointer border px-4 text-[13px] font-medium transition-colors ${
+            className={`min-h-[42px] cursor-pointer border px-4 text-[13px] font-medium transition-colors ${
               categoryId === 'all'
                 ? 'border-[#141413] bg-[#141413] text-[#FAF9F6]'
                 : 'border-[#D6D1C6] bg-[#FAF9F6] text-[#141413] hover:border-[#9C815D]'
@@ -121,22 +163,58 @@ export function ShopPage({ initialCategorySlug }: ShopPageProps) {
           >
             {st.shop.allCategories}
           </button>
-          {categories.map((cat) => (
+          {mainCategories.map((cat) => (
             <button
               key={cat.id}
               type="button"
-              onClick={() => setCategoryId(cat.id)}
+              onClick={() => {
+                setCategoryId(cat.id);
+                setSubcategoryId('all');
+              }}
               aria-pressed={categoryId === cat.id}
-              className={`min-h-[40px] cursor-pointer border px-4 text-[13px] font-medium transition-colors ${
+              className={`min-h-[42px] cursor-pointer border px-4 text-[13px] font-medium transition-colors ${
                 categoryId === cat.id
                   ? 'border-[#141413] bg-[#141413] text-[#FAF9F6]'
                   : 'border-[#D6D1C6] bg-[#FAF9F6] text-[#141413] hover:border-[#9C815D]'
               }`}
             >
-              {cat.name[locale]}
+              {getLocalizedText(cat.name, locale, cat.slug)}
             </button>
           ))}
         </div>
+
+        {/* Subcategory Pills (when a main category with subcategories is active) */}
+        {subcategoriesForSelected.length > 0 && (
+          <div className="mt-4 flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => setSubcategoryId('all')}
+              aria-pressed={subcategoryId === 'all'}
+              className={`min-h-[36px] cursor-pointer border px-3 text-[12px] font-medium transition-colors ${
+                subcategoryId === 'all'
+                  ? 'border-[#7B6343] bg-[#7B6343] text-[#FAF9F6]'
+                  : 'border-[#D6D1C6] bg-[#FFFFFF] text-[#4F4B44] hover:border-[#7B6343]'
+              }`}
+            >
+              {locale === 'fa' ? 'همه زیردسته‌ها' : locale === 'ar' ? 'الكل' : 'All'}
+            </button>
+            {subcategoriesForSelected.map((sub) => (
+              <button
+                key={sub.id}
+                type="button"
+                onClick={() => setSubcategoryId(sub.id)}
+                aria-pressed={subcategoryId === sub.id}
+                className={`min-h-[36px] cursor-pointer border px-3 text-[12px] font-medium transition-colors ${
+                  subcategoryId === sub.id
+                    ? 'border-[#7B6343] bg-[#7B6343] text-[#FAF9F6]'
+                    : 'border-[#D6D1C6] bg-[#FFFFFF] text-[#4F4B44] hover:border-[#7B6343]'
+                }`}
+              >
+                {getLocalizedText(sub.name, locale, sub.slug)}
+              </button>
+            ))}
+          </div>
+        )}
 
         {/* Search & Sort Toolbar */}
         <div className="mt-6 flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
@@ -222,7 +300,7 @@ export function ShopPage({ initialCategorySlug }: ShopPageProps) {
                 id="filter-dimensions"
                 value={dimensionCategory}
                 onChange={(e) => setDimensionCategory(e.target.value as DimensionCategory | 'all')}
-                className="mt-2 min-h-[40px] w-full border border-[#D6D1C6] bg-[#FFFFFF] px-3 text-[13px] text-[#141413] focus:border-[#9C815D] focus:outline-none"
+                className="mt-2 min-h-[42px] w-full border border-[#D6D1C6] bg-[#FFFFFF] px-3 text-[13px] text-[#141413] focus:border-[#9C815D] focus:outline-none"
               >
                 <option value="all">{st.shop.dimensionsOptions.all}</option>
                 <option value="small">{st.shop.dimensionsOptions.small}</option>
@@ -243,34 +321,17 @@ export function ShopPage({ initialCategorySlug }: ShopPageProps) {
                 id="filter-material"
                 value={materialCategory}
                 onChange={(e) => setMaterialCategory(e.target.value as MaterialCategory | 'all')}
-                className="mt-2 min-h-[40px] w-full border border-[#D6D1C6] bg-[#FFFFFF] px-3 text-[13px] text-[#141413] focus:border-[#9C815D] focus:outline-none"
+                className="mt-2 min-h-[42px] w-full border border-[#D6D1C6] bg-[#FFFFFF] px-3 text-[13px] text-[#141413] focus:border-[#9C815D] focus:outline-none"
               >
                 <option value="all">{st.shop.materialOptions.all}</option>
                 <option value="wool">{st.shop.materialOptions.wool}</option>
                 <option value="silk">{st.shop.materialOptions.silk}</option>
                 <option value="wool_silk">{st.shop.materialOptions.wool_silk}</option>
-              </select>
-            </div>
-
-            <div>
-              <label
-                htmlFor="filter-price"
-                className="block text-[12px] font-medium text-[#4F4B44]"
-              >
-                {st.shop.priceRangeLabel}
-              </label>
-              <select
-                id="filter-price"
-                value={priceRange}
-                onChange={(e) =>
-                  setPriceRange(e.target.value as NonNullable<ProductQueryFilters['priceRange']>)
-                }
-                className="mt-2 min-h-[40px] w-full border border-[#D6D1C6] bg-[#FFFFFF] px-3 text-[13px] text-[#141413] focus:border-[#9C815D] focus:outline-none"
-              >
-                <option value="all">{st.shop.priceOptions.all}</option>
-                <option value="under_3000">{st.shop.priceOptions.under_3000}</option>
-                <option value="3000_7000">{st.shop.priceOptions['3000_7000']}</option>
-                <option value="over_7000">{st.shop.priceOptions.over_7000}</option>
+                <option value="acrylic">{tr(locale, 'اکریلیک هیت‌ست', 'Acrylic', 'أكريليك')}</option>
+                <option value="polyester">
+                  {tr(locale, 'پلی‌استر / ابریشم مصنوعی', 'Polyester', 'بوليستر')}
+                </option>
+                <option value="mixed">{tr(locale, 'ترکیبی', 'Mixed', 'مختلط')}</option>
               </select>
             </div>
 
@@ -287,7 +348,57 @@ export function ShopPage({ initialCategorySlug }: ShopPageProps) {
 
           {/* Product Grid */}
           <div className="lg:col-span-9">
-            {products.length === 0 ? (
+            {catalogLoading ? (
+              <div className="flex items-center gap-3 border border-[#D6D1C6] bg-[#FAF9F6] px-6 py-16 text-[14px] text-[#58554F]">
+                <Loader2 className="h-5 w-5 animate-spin text-[#9C815D]" aria-hidden="true" />
+                <span>
+                  {locale === 'fa'
+                    ? 'در حال بارگذاری محصولات از پایگاه داده...'
+                    : locale === 'ar'
+                      ? 'جارٍ تحميل المنتجات...'
+                      : 'Loading live catalog...'}
+                </span>
+              </div>
+            ) : catalogError ? (
+              <div
+                role="alert"
+                className="flex items-start gap-3 border border-[#D8B9B6] bg-[#FAF4F3] px-6 py-10 text-[14px] text-[#7A3530]"
+              >
+                <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
+                <p>
+                  {tr(
+                    locale,
+                    'خطا در اتصال به کاتالوگ محصولات. لطفاً مطمئن شوید قوانین firestore.rules در پروژه Firebase منتشر شده‌اند.',
+                    'Unable to load products from Firestore. Please confirm firestore.rules are published.',
+                    'تعذر تحميل المنتجات من Firestore. يرجى التأكد من نشر قواعد firestore.rules.'
+                  )}
+                </p>
+              </div>
+            ) : catalogProducts.length === 0 ? (
+              <div className="border border-[#D6D1C6] bg-[#FAF9F6] px-6 py-16 text-center">
+                <h3 className="font-display text-[22px] text-[#141413]">
+                  {locale === 'fa'
+                    ? 'هنوز محصول فعالی در فروشگاه ثبت نشده است'
+                    : locale === 'ar'
+                      ? 'لا توجد منتجات منشورة حالياً'
+                      : 'No active carpets published yet'}
+                </h3>
+                <p className="mx-auto mt-2 max-w-md text-[14px] text-[#58554F]">
+                  {locale === 'fa'
+                    ? 'محصولات پس از ثبت و فعال‌سازی در پنل مدیریت به صورت لحظه‌ای در این صفحه نمایش داده می‌شوند.'
+                    : locale === 'ar'
+                      ? 'ستظهر السجادات هنا فور إضافتها وتفعيلها من لوحة الإدارة.'
+                      : 'Carpets will appear here immediately after being added and activated in the Admin Panel.'}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => navigateTo({ page: 'quote' })}
+                  className="mt-6 min-h-[44px] cursor-pointer border border-[#141413] bg-[#141413] px-6 text-[13px] font-medium text-[#FAF9F6] hover:border-[#7B6343] hover:bg-[#7B6343]"
+                >
+                  {st.nav.quoteLabel}
+                </button>
+              </div>
+            ) : products.length === 0 ? (
               <div className="border border-[#D6D1C6] bg-[#FAF9F6] px-6 py-16 text-center">
                 <h3 className="font-display text-[22px] text-[#141413]">
                   {st.shop.noResultsTitle}

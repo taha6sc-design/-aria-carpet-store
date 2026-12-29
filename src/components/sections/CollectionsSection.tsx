@@ -213,12 +213,7 @@ export function CollectionsSection() {
                       />
                     </button>
 
-                    <div
-                      dir={locale === 'en' ? 'ltr' : 'rtl'}
-                      className={`flex flex-1 flex-col bg-[#FFFFFF] p-5 font-['Vazirmatn',sans-serif] ${
-                        locale === 'en' ? 'text-left' : 'text-right'
-                      }`}
-                    >
+                    <div className="flex flex-1 flex-col bg-[#FFFFFF] p-5 text-start">
                       <div className="flex items-center justify-between gap-3 text-[12px] font-normal text-[#555555]">
                         <span>{item.subtitle}</span>
                         <span className="tabular-nums shrink-0">{formattedIndex}</span>

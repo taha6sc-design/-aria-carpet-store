@@ -60,7 +60,7 @@ export default function App() {
       case 'orders':
         return <OrdersPage />;
       case 'track':
-        return <OrderTrackingPage initialReference={route.ref} />;
+        return <OrderTrackingPage initialReference={route.ref} paymentStatus={route.payment} />;
       case 'account':
         return <AccountPage />;
       case 'wishlist':

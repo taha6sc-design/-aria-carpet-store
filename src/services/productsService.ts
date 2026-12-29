@@ -1,106 +1,544 @@
-import { DEMO_PRODUCTS } from '../data/demoCatalog';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDocs,
+  query,
+  serverTimestamp,
+  setDoc,
+  Timestamp,
+  updateDoc,
+  where,
+} from 'firebase/firestore';
+import {
+  deleteObject,
+  getDownloadURL,
+  ref as storageRef,
+  uploadBytes,
+} from 'firebase/storage';
+import { db, handleFirestoreError, OperationType, storage } from '../lib/firebase';
 import type { Locale } from '../i18n/types';
-import type { Product, ProductQueryFilters } from '../types/commerce';
+import type {
+  AvailabilityStatus,
+  DimensionCategory,
+  LocalizedText,
+  MaterialCategory,
+  Product,
+  ProductBadge,
+  ProductImage,
+  ProductQueryFilters,
+} from '../types/commerce';
+import { getProductPriceForLocale, slugifyValue } from '../utils/format';
+import { getStrictLocalizedText } from '../utils/localization';
 
-/**
- * Product catalog service layer.
- * Currently reads from temporary demonstration data (`DEMO_PRODUCTS`).
- * Replace method bodies with live Firestore/database queries during Phase 2 integration.
- */
-export const productsService = {
-  async list(filters: ProductQueryFilters = {}, locale: Locale = 'fa'): Promise<Product[]> {
-    let items = [...DEMO_PRODUCTS];
+const PRODUCTS_COLLECTION = 'products';
+export const MAX_PRODUCT_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB
+export const MAX_PRODUCT_IMAGES = 12;
+const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 
-    if (filters.categoryId && filters.categoryId !== 'all') {
-      items = items.filter((product) => product.categoryId === filters.categoryId);
-    }
+const MIME_TO_EXT: Record<string, string> = {
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+};
 
-    if (filters.dimensionCategory && filters.dimensionCategory !== 'all') {
-      items = items.filter((product) => product.dimensionCategory === filters.dimensionCategory);
-    }
+export interface ProductInput {
+  sku: string;
+  slug?: string;
+  categoryId: string;
+  subcategoryId: string;
+  name: LocalizedText;
+  description: LocalizedText;
+  mainImageUrl: string;
+  images: ProductImage[];
+  material: LocalizedText;
+  materialCategory: MaterialCategory;
+  color: LocalizedText;
+  pattern: string;
+  reedCount: string;
+  density: string;
+  dimensionsLabel: string;
+  widthCm: number;
+  lengthCm: number;
+  dimensionCategory: DimensionCategory;
+  priceToman: number;
+  priceUsd: number;
+  stockQuantity: number;
+  availability: AvailabilityStatus;
+  isActive: boolean;
+  featured: boolean;
+  badge: ProductBadge;
+  discountLabel: string;
+}
 
-    if (filters.materialCategory && filters.materialCategory !== 'all') {
-      items = items.filter((product) => product.materialCategory === filters.materialCategory);
-    }
+function toIsoString(val: unknown): string {
+  if (val instanceof Timestamp) return val.toDate().toISOString();
+  if (val && typeof (val as { toDate?: () => Date }).toDate === 'function') {
+    return (val as { toDate: () => Date }).toDate().toISOString();
+  }
+  if (typeof val === 'string') return val;
+  return new Date().toISOString();
+}
 
-    if (filters.priceRange && filters.priceRange !== 'all') {
-      if (filters.priceRange === 'under_3000') {
-        items = items.filter((product) => product.priceUsd < 3000);
-      } else if (filters.priceRange === '3000_7000') {
-        items = items.filter((product) => product.priceUsd >= 3000 && product.priceUsd <= 7000);
-      } else if (filters.priceRange === 'over_7000') {
-        items = items.filter((product) => product.priceUsd > 7000);
-      }
-    }
+function mapLocalized(raw: unknown): LocalizedText {
+  const obj = (raw ?? {}) as Partial<LocalizedText>;
+  return {
+    fa: typeof obj.fa === 'string' ? obj.fa : '',
+    en: typeof obj.en === 'string' ? obj.en : '',
+    ar: typeof obj.ar === 'string' ? obj.ar : '',
+  };
+}
 
-    if (filters.featuredOnly) {
-      items = items.filter((product) => product.featured);
-    }
+function mapProductDoc(id: string, data: Record<string, unknown>): Product {
+  const rawImages = Array.isArray(data.images) ? data.images : [];
+  const images: ProductImage[] = rawImages
+    .map((entry, idx) => {
+      const img = (entry ?? {}) as Record<string, unknown>;
+      if (typeof img.url !== 'string' || !img.url) return null;
+      return {
+        id: typeof img.id === 'string' ? img.id : `img-${idx + 1}`,
+        url: img.url,
+        storagePath: typeof img.storagePath === 'string' ? img.storagePath : '',
+        alt: typeof img.alt === 'string' ? img.alt : '',
+        sortOrder: typeof img.sortOrder === 'number' ? img.sortOrder : idx,
+        isPrimary: Boolean(img.isPrimary),
+      };
+    })
+    .filter((x): x is ProductImage => x !== null)
+    .sort((a, b) => a.sortOrder - b.sortOrder);
 
-    const term = filters.search?.trim().toLowerCase();
-    if (term) {
-      items = items.filter((product) => {
-        const haystacks = [
-          product.sku,
-          product.slug,
-          product.style,
-          product.name.fa,
-          product.name.en,
-          product.name.ar,
-          product.shortLabel.fa,
-          product.shortLabel.en,
-          product.shortLabel.ar,
-          product.origin.fa,
-          product.origin.en,
-          product.origin.ar,
-          product.material.fa,
-          product.material.en,
-          product.material.ar,
-          product.color.fa,
-          product.color.en,
-          product.color.ar,
-        ];
-        return haystacks.some((text) => text.toLowerCase().includes(term));
-      });
-    }
+  const primaryImg = images.find((img) => img.isPrimary) ?? images[0];
+  const mainImageUrl =
+    typeof data.mainImageUrl === 'string' && data.mainImageUrl
+      ? data.mainImageUrl
+      : primaryImg?.url ?? '';
 
-    const sort = filters.sort ?? 'featured';
-    items.sort((a, b) => {
-      if (sort === 'price_asc') return a.priceUsd - b.priceUsd;
-      if (sort === 'price_desc') return b.priceUsd - a.priceUsd;
-      if (sort === 'newest') return b.createdAt.localeCompare(a.createdAt);
-      if (sort === 'name_asc') return a.name[locale].localeCompare(b.name[locale], locale);
-      // featured default
-      if (a.featured !== b.featured) return a.featured ? -1 : 1;
-      return b.createdAt.localeCompare(a.createdAt);
+  return {
+    id,
+    sku: typeof data.sku === 'string' ? data.sku : '',
+    slug: typeof data.slug === 'string' ? data.slug : id,
+    categoryId: typeof data.categoryId === 'string' ? data.categoryId : '',
+    subcategoryId: typeof data.subcategoryId === 'string' ? data.subcategoryId : '',
+    name: mapLocalized(data.name),
+    description: mapLocalized(data.description),
+    mainImageUrl,
+    images,
+    material: mapLocalized(data.material),
+    materialCategory: (data.materialCategory as MaterialCategory) || 'wool',
+    color: mapLocalized(data.color),
+    pattern: typeof data.pattern === 'string' ? data.pattern : '',
+    reedCount: typeof data.reedCount === 'string' ? data.reedCount : '',
+    density: typeof data.density === 'string' ? data.density : '',
+    dimensionsLabel: typeof data.dimensionsLabel === 'string' ? data.dimensionsLabel : '',
+    widthCm: typeof data.widthCm === 'number' ? data.widthCm : 0,
+    lengthCm: typeof data.lengthCm === 'number' ? data.lengthCm : 0,
+    dimensionCategory: (data.dimensionCategory as DimensionCategory) || 'medium',
+    priceToman: typeof data.priceToman === 'number' ? Math.max(0, Math.round(data.priceToman)) : 0,
+    priceUsd: typeof data.priceUsd === 'number' ? Math.max(0, data.priceUsd) : 0,
+    stockQuantity:
+      typeof data.stockQuantity === 'number' ? Math.max(0, Math.round(data.stockQuantity)) : 0,
+    availability: (data.availability as AvailabilityStatus) || 'in_stock',
+    isActive: data.isActive === true,
+    featured: Boolean(data.featured),
+    badge: (data.badge as ProductBadge) || (data.featured ? 'featured' : 'none'),
+    discountLabel: typeof data.discountLabel === 'string' ? data.discountLabel : '',
+    isDemo: false,
+    createdAt: toIsoString(data.createdAt),
+    updatedAt: toIsoString(data.updatedAt),
+  };
+}
+
+export function buildProductDocId(): string {
+  const base =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID().replace(/-/g, '').slice(0, 20)
+      : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+  return `prod-${base}`;
+}
+
+export function inferDimensionCategory(widthCm: number, lengthCm: number): DimensionCategory {
+  const maxDim = Math.max(widthCm || 0, lengthCm || 0);
+  if (maxDim <= 0) return 'medium';
+  if (maxDim <= 220) return 'small';
+  if (maxDim <= 310) return 'medium';
+  if (maxDim <= 380) return 'large';
+  return 'oversize';
+}
+
+function normalizeImages(images: ProductImage[]): { images: ProductImage[]; mainImageUrl: string } {
+  const sliced = images.slice(0, MAX_PRODUCT_IMAGES).map((img, idx) => ({
+    id: img.id.slice(0, 128),
+    url: img.url.trim().slice(0, 1000),
+    storagePath: img.storagePath.trim().slice(0, 300),
+    alt: img.alt.trim().slice(0, 200),
+    sortOrder: idx,
+    isPrimary: Boolean(img.isPrimary),
+  }));
+
+  if (sliced.length === 0) {
+    return { images: [], mainImageUrl: '' };
+  }
+
+  let primaryIdx = sliced.findIndex((img) => img.isPrimary);
+  if (primaryIdx === -1) primaryIdx = 0;
+
+  const normalized = sliced.map((img, idx) => ({
+    ...img,
+    isPrimary: idx === primaryIdx,
+  }));
+
+  return {
+    images: normalized,
+    mainImageUrl: normalized[primaryIdx].url,
+  };
+}
+
+export function validateProductImageFile(file: File): string | null {
+  if (!ALLOWED_IMAGE_TYPES.includes(file.type)) {
+    return 'INVALID_IMAGE_TYPE';
+  }
+  if (file.size <= 0 || file.size > MAX_PRODUCT_IMAGE_BYTES) {
+    return 'INVALID_IMAGE_SIZE';
+  }
+  return null;
+}
+
+export async function uploadProductImage(
+  productId: string,
+  file: File,
+  alt = ''
+): Promise<ProductImage> {
+  const err = validateProductImageFile(file);
+  if (err) throw new Error(err);
+
+  const ext = MIME_TO_EXT[file.type] ?? 'jpg';
+  const uuid =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  const fileName = `${uuid}.${ext}`;
+  const path = `products/${productId}/${fileName}`;
+  const fileRef = storageRef(storage, path);
+
+  await uploadBytes(fileRef, file, {
+    contentType: file.type,
+    cacheControl: 'public,max-age=31536000,immutable',
+  });
+  const url = await getDownloadURL(fileRef);
+
+  return {
+    id: fileName,
+    url,
+    storagePath: path,
+    alt: alt.trim().slice(0, 200),
+    sortOrder: 0,
+    isPrimary: false,
+  };
+}
+
+export async function deleteProductImageFromStorage(storagePath: string): Promise<void> {
+  if (!storagePath || !storagePath.startsWith('products/')) return;
+  try {
+    await deleteObject(storageRef(storage, storagePath));
+  } catch {
+    // Ignore missing object errors so Firestore updates are never blocked
+  }
+}
+
+export function filterAndSortProducts(
+  source: Product[],
+  filters: ProductQueryFilters = {},
+  locale: Locale = 'fa'
+): Product[] {
+  let items = [...source];
+
+  if (filters.categoryId && filters.categoryId !== 'all') {
+    items = items.filter(
+      (p) => p.categoryId === filters.categoryId || p.subcategoryId === filters.categoryId
+    );
+  }
+
+  if (filters.subcategoryId && filters.subcategoryId !== 'all') {
+    items = items.filter((p) => p.subcategoryId === filters.subcategoryId);
+  }
+
+  if (filters.dimensionCategory && filters.dimensionCategory !== 'all') {
+    items = items.filter((p) => p.dimensionCategory === filters.dimensionCategory);
+  }
+
+  if (filters.materialCategory && filters.materialCategory !== 'all') {
+    items = items.filter((p) => p.materialCategory === filters.materialCategory);
+  }
+
+  if (filters.featuredOnly) {
+    items = items.filter((p) => p.featured || p.badge === 'featured');
+  }
+
+  const term = filters.search?.trim().toLowerCase();
+  if (term) {
+    items = items.filter((p) => {
+      const haystacks = [
+        p.sku,
+        p.slug,
+        p.pattern,
+        p.reedCount,
+        p.density,
+        p.dimensionsLabel,
+        p.name.fa,
+        p.name.en,
+        p.name.ar,
+        p.material.fa,
+        p.material.en,
+        p.material.ar,
+        p.color.fa,
+        p.color.en,
+        p.color.ar,
+      ];
+      return haystacks.some((h) => h.toLowerCase().includes(term));
     });
+  }
 
-    return items;
+  const sort = filters.sort ?? 'featured';
+  items.sort((a, b) => {
+    if (sort === 'price_asc') {
+      return getProductPriceForLocale(a, locale) - getProductPriceForLocale(b, locale);
+    }
+    if (sort === 'price_desc') {
+      return getProductPriceForLocale(b, locale) - getProductPriceForLocale(a, locale);
+    }
+    if (sort === 'newest') return b.createdAt.localeCompare(a.createdAt);
+    if (sort === 'name_asc') {
+      const aName = getStrictLocalizedText(a.name, locale, a.sku);
+      const bName = getStrictLocalizedText(b.name, locale, b.sku);
+      return aName.localeCompare(bName, locale);
+    }
+    if (a.featured !== b.featured) return a.featured ? -1 : 1;
+    return b.createdAt.localeCompare(a.createdAt);
+  });
+
+  return items;
+}
+
+export const productsService = {
+  /** Public storefront query: active real products only. */
+  async listActive(): Promise<Product[]> {
+    try {
+      const q = query(collection(db, PRODUCTS_COLLECTION), where('isActive', '==', true));
+      const snap = await getDocs(q);
+      return snap.docs
+        .map((d) => mapProductDoc(d.id, d.data() as Record<string, unknown>))
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, PRODUCTS_COLLECTION);
+    }
   },
 
-  async getBySlug(slug: string): Promise<Product | null> {
-    return DEMO_PRODUCTS.find((product) => product.slug === slug) ?? null;
+  /** Admin query: all products (active + inactive drafts). */
+  async listAllForAdmin(): Promise<Product[]> {
+    try {
+      const snap = await getDocs(collection(db, PRODUCTS_COLLECTION));
+      return snap.docs
+        .map((d) => mapProductDoc(d.id, d.data() as Record<string, unknown>))
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, PRODUCTS_COLLECTION);
+    }
   },
 
-  async getById(id: string): Promise<Product | null> {
-    return DEMO_PRODUCTS.find((product) => product.id === id) ?? null;
+  async create(
+    productId: string,
+    input: ProductInput,
+    existingProducts: Product[]
+  ): Promise<Product> {
+    const sku = input.sku.trim();
+    if (sku.length < 2) throw new Error('SKU_REQUIRED');
+    if (existingProducts.some((p) => p.sku.toLowerCase() === sku.toLowerCase())) {
+      throw new Error('SKU_DUPLICATE');
+    }
+
+    const baseSlug = slugifyValue(input.slug?.trim() || `${sku}-${input.name.en || ''}`, 'carpet');
+    const slugTaken = existingProducts.some((p) => p.slug.toLowerCase() === baseSlug.toLowerCase());
+    const finalSlug = slugTaken ? `${baseSlug}-${Date.now().toString(36).slice(-4)}` : baseSlug;
+
+    const { images, mainImageUrl } = normalizeImages(input.images);
+    const widthCm = Math.max(0, Math.min(5000, Number(input.widthCm) || 0));
+    const lengthCm = Math.max(0, Math.min(5000, Number(input.lengthCm) || 0));
+    const priceToman = Math.max(0, Math.round(Number(input.priceToman) || 0));
+    const priceUsd = Math.max(0, Number((Number(input.priceUsd) || 0).toFixed(2)));
+    const stockQuantity = Math.max(0, Math.round(Number(input.stockQuantity) || 0));
+
+    const payload = {
+      sku: sku.slice(0, 64),
+      slug: finalSlug.slice(0, 140),
+      categoryId: input.categoryId.trim(),
+      subcategoryId: input.subcategoryId.trim(),
+      name: {
+        fa: input.name.fa.trim().slice(0, 160),
+        en: input.name.en.trim().slice(0, 160),
+        ar: input.name.ar.trim().slice(0, 160),
+      },
+      description: {
+        fa: input.description.fa.trim().slice(0, 4000),
+        en: input.description.en.trim().slice(0, 4000),
+        ar: input.description.ar.trim().slice(0, 4000),
+      },
+      mainImageUrl,
+      images,
+      material: {
+        fa: input.material.fa.trim().slice(0, 140),
+        en: input.material.en.trim().slice(0, 140),
+        ar: input.material.ar.trim().slice(0, 140),
+      },
+      materialCategory: input.materialCategory,
+      color: {
+        fa: input.color.fa.trim().slice(0, 140),
+        en: input.color.en.trim().slice(0, 140),
+        ar: input.color.ar.trim().slice(0, 140),
+      },
+      pattern: input.pattern.trim().slice(0, 140),
+      reedCount: input.reedCount.trim().slice(0, 60),
+      density: input.density.trim().slice(0, 60),
+      dimensionsLabel: input.dimensionsLabel.trim().slice(0, 100),
+      widthCm,
+      lengthCm,
+      dimensionCategory: input.dimensionCategory || inferDimensionCategory(widthCm, lengthCm),
+      priceToman,
+      priceUsd,
+      stockQuantity,
+      availability: input.availability,
+      isActive: Boolean(input.isActive),
+      featured: Boolean(input.featured || input.badge === 'featured'),
+      badge: input.badge,
+      discountLabel: input.discountLabel.trim().slice(0, 60),
+      isDemo: false,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+
+    try {
+      await setDoc(doc(db, PRODUCTS_COLLECTION, productId), payload);
+      const now = new Date().toISOString();
+      return {
+        id: productId,
+        ...payload,
+        createdAt: now,
+        updatedAt: now,
+      };
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, `${PRODUCTS_COLLECTION}/${productId}`);
+    }
   },
 
-  async getRelated(product: Product, max = 4): Promise<Product[]> {
-    const sameCategory = DEMO_PRODUCTS.filter(
-      (item) => item.id !== product.id && item.categoryId === product.categoryId
+  async update(
+    productId: string,
+    input: ProductInput,
+    current: Product,
+    existingProducts: Product[]
+  ): Promise<Product> {
+    const sku = input.sku.trim();
+    if (sku.length < 2) throw new Error('SKU_REQUIRED');
+    if (
+      existingProducts.some(
+        (p) => p.id !== productId && p.sku.toLowerCase() === sku.toLowerCase()
+      )
+    ) {
+      throw new Error('SKU_DUPLICATE');
+    }
+
+    const { images, mainImageUrl } = normalizeImages(input.images);
+    const widthCm = Math.max(0, Math.min(5000, Number(input.widthCm) || 0));
+    const lengthCm = Math.max(0, Math.min(5000, Number(input.lengthCm) || 0));
+    const priceToman = Math.max(0, Math.round(Number(input.priceToman) || 0));
+    const priceUsd = Math.max(0, Number((Number(input.priceUsd) || 0).toFixed(2)));
+    const stockQuantity = Math.max(0, Math.round(Number(input.stockQuantity) || 0));
+
+    const payload = {
+      sku: sku.slice(0, 64),
+      slug: current.slug,
+      categoryId: input.categoryId.trim(),
+      subcategoryId: input.subcategoryId.trim(),
+      name: {
+        fa: input.name.fa.trim().slice(0, 160),
+        en: input.name.en.trim().slice(0, 160),
+        ar: input.name.ar.trim().slice(0, 160),
+      },
+      description: {
+        fa: input.description.fa.trim().slice(0, 4000),
+        en: input.description.en.trim().slice(0, 4000),
+        ar: input.description.ar.trim().slice(0, 4000),
+      },
+      mainImageUrl,
+      images,
+      material: {
+        fa: input.material.fa.trim().slice(0, 140),
+        en: input.material.en.trim().slice(0, 140),
+        ar: input.material.ar.trim().slice(0, 140),
+      },
+      materialCategory: input.materialCategory,
+      color: {
+        fa: input.color.fa.trim().slice(0, 140),
+        en: input.color.en.trim().slice(0, 140),
+        ar: input.color.ar.trim().slice(0, 140),
+      },
+      pattern: input.pattern.trim().slice(0, 140),
+      reedCount: input.reedCount.trim().slice(0, 60),
+      density: input.density.trim().slice(0, 60),
+      dimensionsLabel: input.dimensionsLabel.trim().slice(0, 100),
+      widthCm,
+      lengthCm,
+      dimensionCategory: input.dimensionCategory || inferDimensionCategory(widthCm, lengthCm),
+      priceToman,
+      priceUsd,
+      stockQuantity,
+      availability: input.availability,
+      isActive: Boolean(input.isActive),
+      featured: Boolean(input.featured || input.badge === 'featured'),
+      badge: input.badge,
+      discountLabel: input.discountLabel.trim().slice(0, 60),
+      isDemo: false,
+      updatedAt: serverTimestamp(),
+    };
+
+    try {
+      await updateDoc(doc(db, PRODUCTS_COLLECTION, productId), payload);
+      return {
+        ...current,
+        ...payload,
+        updatedAt: new Date().toISOString(),
+      };
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `${PRODUCTS_COLLECTION}/${productId}`);
+    }
+  },
+
+  async setActive(product: Product, nextActive: boolean): Promise<Product> {
+    try {
+      await updateDoc(doc(db, PRODUCTS_COLLECTION, product.id), {
+        isActive: nextActive,
+        updatedAt: serverTimestamp(),
+      });
+      return {
+        ...product,
+        isActive: nextActive,
+        updatedAt: new Date().toISOString(),
+      };
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `${PRODUCTS_COLLECTION}/${product.id}`);
+    }
+  },
+
+  async remove(product: Product): Promise<void> {
+    try {
+      await deleteDoc(doc(db, PRODUCTS_COLLECTION, product.id));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `${PRODUCTS_COLLECTION}/${product.id}`);
+    }
+
+    // Best-effort cleanup of product's uploaded Firebase Storage files (order snapshots remain intact)
+    await Promise.all(
+      product.images
+        .filter((img) => img.storagePath)
+        .map((img) => deleteProductImageFromStorage(img.storagePath))
     );
-    const others = DEMO_PRODUCTS.filter(
-      (item) => item.id !== product.id && item.categoryId !== product.categoryId
-    );
-    return [...sameCategory, ...others].slice(0, max);
-  },
-
-  getAllSync(): Product[] {
-    return [...DEMO_PRODUCTS];
-  },
-
-  getByIdSync(id: string): Product | undefined {
-    return DEMO_PRODUCTS.find((product) => product.id === id);
   },
 };

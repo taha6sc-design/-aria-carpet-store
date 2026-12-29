@@ -257,8 +257,8 @@ export const en: TranslationDictionary = {
         detail: 'Neutral canvases, delicate hairlines, and restrained bronze accents.',
       },
       {
-        title: 'Bilingual layout',
-        detail: 'Seamless mirroring between RTL and LTR scripts.',
+        title: 'Trilingual layout',
+        detail: 'Seamless mirroring between RTL (Persian, Arabic) and LTR (English) scripts.',
       },
       {
         title: 'Responsive rhythm',

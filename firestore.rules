@@ -32,12 +32,30 @@ service cloud.firestore {
         && request.auth.token.email_verified == true
         && (
           request.auth.token.email == 'taha6sc@gmail.com'
-          || exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+          || (
+            exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+            && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'admin'
+          )
         );
     }
 
     function isValidString(val, minLen, maxLen) {
       return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidLocalizedText(obj, faMin, maxLen) {
+      return obj is map
+        && obj.keys().hasAll(['fa', 'en', 'ar'])
+        && obj.keys().hasOnly(['fa', 'en', 'ar'])
+        && isValidString(obj.fa, faMin, maxLen)
+        && isValidString(obj.en, 0, maxLen)
+        && isValidString(obj.ar, 0, maxLen);
+    }
+
+    function isValidHttpsOrEmpty(url) {
+      return url is string
+        && url.size() <= 1000
+        && (url == '' || url.matches('^https://.+'));
     }
 
     function isValidImageRef(img) {
@@ -65,6 +83,186 @@ service cloud.firestore {
         && (images.size() < 4 || isValidImageRef(images[3]))
         && (images.size() < 5 || isValidImageRef(images[4]))
         && (images.size() < 6 || isValidImageRef(images[5]));
+    }
+
+    function isValidProductImage(img) {
+      return img is map
+        && img.keys().hasAll(['id', 'url', 'storagePath', 'alt', 'sortOrder', 'isPrimary'])
+        && img.keys().hasOnly(['id', 'url', 'storagePath', 'alt', 'sortOrder', 'isPrimary'])
+        && isValidString(img.id, 1, 128)
+        && img.url is string
+        && img.url.size() >= 10
+        && img.url.size() <= 1000
+        && img.url.matches('^https://.+')
+        && isValidString(img.storagePath, 0, 300)
+        && isValidString(img.alt, 0, 200)
+        && img.sortOrder is int
+        && img.sortOrder >= 0
+        && img.sortOrder <= 100
+        && img.isPrimary is bool;
+    }
+
+    function allProductImagesValid(images) {
+      return images is list
+        && images.size() <= 12
+        && (images.size() < 1 || isValidProductImage(images[0]))
+        && (images.size() < 2 || isValidProductImage(images[1]))
+        && (images.size() < 3 || isValidProductImage(images[2]))
+        && (images.size() < 4 || isValidProductImage(images[3]))
+        && (images.size() < 5 || isValidProductImage(images[4]))
+        && (images.size() < 6 || isValidProductImage(images[5]))
+        && (images.size() < 7 || isValidProductImage(images[6]))
+        && (images.size() < 8 || isValidProductImage(images[7]))
+        && (images.size() < 9 || isValidProductImage(images[8]))
+        && (images.size() < 10 || isValidProductImage(images[9]))
+        && (images.size() < 11 || isValidProductImage(images[10]))
+        && (images.size() < 12 || isValidProductImage(images[11]));
+    }
+
+    function isValidCategory(data) {
+      return data.keys().hasAll([
+          'slug',
+          'parentId',
+          'name',
+          'description',
+          'sortOrder',
+          'isActive',
+          'imageUrl',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'slug',
+          'parentId',
+          'name',
+          'description',
+          'sortOrder',
+          'isActive',
+          'imageUrl',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.slug is string
+        && data.slug.size() >= 2
+        && data.slug.size() <= 120
+        && data.slug.matches('^[a-z0-9][a-z0-9-]{0,118}[a-z0-9]$')
+        && (data.parentId == '' || isValidId(data.parentId))
+        && isValidLocalizedText(data.name, 1, 120)
+        && isValidLocalizedText(data.description, 0, 500)
+        && data.sortOrder is int
+        && data.sortOrder >= 0
+        && data.sortOrder <= 10000
+        && data.isActive is bool
+        && isValidHttpsOrEmpty(data.imageUrl)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProduct(data) {
+      return data.keys().hasAll([
+          'sku',
+          'slug',
+          'categoryId',
+          'subcategoryId',
+          'name',
+          'description',
+          'mainImageUrl',
+          'images',
+          'material',
+          'materialCategory',
+          'color',
+          'pattern',
+          'reedCount',
+          'density',
+          'dimensionsLabel',
+          'widthCm',
+          'lengthCm',
+          'dimensionCategory',
+          'priceToman',
+          'priceUsd',
+          'stockQuantity',
+          'availability',
+          'isActive',
+          'featured',
+          'badge',
+          'discountLabel',
+          'isDemo',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'sku',
+          'slug',
+          'categoryId',
+          'subcategoryId',
+          'name',
+          'description',
+          'mainImageUrl',
+          'images',
+          'material',
+          'materialCategory',
+          'color',
+          'pattern',
+          'reedCount',
+          'density',
+          'dimensionsLabel',
+          'widthCm',
+          'lengthCm',
+          'dimensionCategory',
+          'priceToman',
+          'priceUsd',
+          'stockQuantity',
+          'availability',
+          'isActive',
+          'featured',
+          'badge',
+          'discountLabel',
+          'isDemo',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidString(data.sku, 2, 64)
+        && data.slug is string
+        && data.slug.size() >= 2
+        && data.slug.size() <= 140
+        && data.slug.matches('^[a-z0-9][a-z0-9-]{0,138}[a-z0-9]$')
+        && isValidId(data.categoryId)
+        && (data.subcategoryId == '' || isValidId(data.subcategoryId))
+        && isValidLocalizedText(data.name, 1, 160)
+        && isValidLocalizedText(data.description, 0, 4000)
+        && isValidHttpsOrEmpty(data.mainImageUrl)
+        && allProductImagesValid(data.images)
+        && isValidLocalizedText(data.material, 0, 140)
+        && data.materialCategory in ['wool', 'silk', 'wool_silk', 'acrylic', 'polyester', 'mixed']
+        && isValidLocalizedText(data.color, 0, 140)
+        && isValidString(data.pattern, 0, 140)
+        && isValidString(data.reedCount, 0, 60)
+        && isValidString(data.density, 0, 60)
+        && isValidString(data.dimensionsLabel, 1, 100)
+        && data.widthCm is number
+        && data.widthCm >= 0
+        && data.widthCm <= 5000
+        && data.lengthCm is number
+        && data.lengthCm >= 0
+        && data.lengthCm <= 5000
+        && data.dimensionCategory in ['small', 'medium', 'large', 'oversize']
+        && data.priceToman is int
+        && data.priceToman >= 0
+        && data.priceToman <= 50000000000
+        && data.priceUsd is number
+        && data.priceUsd >= 0
+        && data.priceUsd <= 5000000
+        && data.stockQuantity is int
+        && data.stockQuantity >= 0
+        && data.stockQuantity <= 100000
+        && data.availability in ['in_stock', 'low_stock', 'made_to_order', 'out_of_stock']
+        && data.isActive is bool
+        && data.featured is bool
+        && data.badge in ['none', 'featured', 'discount']
+        && isValidString(data.discountLabel, 0, 60)
+        && data.isDemo == false
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
     }
 
     function isValidQuoteRequest(data) {
@@ -138,9 +336,232 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidStoreContact(data) {
+      return data.keys().hasAll(['phone', 'whatsapp', 'telegram', 'email', 'instagram', 'workingHours', 'updatedAt'])
+        && data.keys().hasOnly(['phone', 'whatsapp', 'telegram', 'email', 'instagram', 'workingHours', 'updatedAt'])
+        && isValidString(data.phone, 0, 60)
+        && isValidString(data.whatsapp, 0, 80)
+        && isValidString(data.telegram, 0, 80)
+        && isValidString(data.email, 0, 200)
+        && isValidString(data.instagram, 0, 100)
+        && isValidLocalizedText(data.workingHours, 0, 240)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTrackingCode(code) {
+      return code is string
+        && code.matches('^ARIA-[0-9]{8}-[A-HJ-NP-Z2-9]{8}$');
+    }
+
+    function isValidOrderLocaleState(data) {
+      return (
+        data.locale == 'fa'
+        && data.currency == 'IRT'
+        && data.paymentMethod == 'zarinpal'
+        && data.paymentStatus == 'unpaid'
+        && data.status == 'pending_confirmation'
+      ) || (
+        data.locale in ['en', 'ar']
+        && data.currency == 'USD'
+        && data.paymentMethod == 'offline_contact'
+        && data.paymentStatus == 'not_required'
+        && data.status == 'pending_review'
+      );
+    }
+
+    function isValidOrderCreate(data) {
+      return data.keys().hasAll([
+          'trackingCode',
+          'referenceNumber',
+          'customerId',
+          'customerFirstName',
+          'customerLastName',
+          'phoneNumber',
+          'email',
+          'country',
+          'city',
+          'postalCode',
+          'deliveryAddress',
+          'additionalNotes',
+          'items',
+          'locale',
+          'currency',
+          'paymentMethod',
+          'paymentStatus',
+          'subtotal',
+          'shippingCost',
+          'discountAmount',
+          'finalAmount',
+          'subtotalToman',
+          'totalToman',
+          'subtotalUsd',
+          'totalUsd',
+          'shippingNote',
+          'status',
+          'transactionRef',
+          'paymentAuthority',
+          'adminNotes',
+          'isDemo',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'trackingCode',
+          'referenceNumber',
+          'customerId',
+          'customerFirstName',
+          'customerLastName',
+          'phoneNumber',
+          'email',
+          'country',
+          'city',
+          'postalCode',
+          'deliveryAddress',
+          'additionalNotes',
+          'items',
+          'locale',
+          'currency',
+          'paymentMethod',
+          'paymentStatus',
+          'subtotal',
+          'shippingCost',
+          'discountAmount',
+          'finalAmount',
+          'subtotalToman',
+          'totalToman',
+          'subtotalUsd',
+          'totalUsd',
+          'shippingNote',
+          'status',
+          'transactionRef',
+          'paymentAuthority',
+          'adminNotes',
+          'isDemo',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidTrackingCode(data.trackingCode)
+        && data.referenceNumber == data.trackingCode
+        && ((isSignedIn() && data.customerId == request.auth.uid) || (!isSignedIn() && data.customerId == null))
+        && isValidString(data.customerFirstName, 1, 100)
+        && isValidString(data.customerLastName, 1, 100)
+        && isValidString(data.phoneNumber, 5, 40)
+        && isValidString(data.email, 0, 160)
+        && isValidString(data.country, 1, 100)
+        && isValidString(data.city, 1, 100)
+        && isValidString(data.postalCode, 0, 32)
+        && isValidString(data.deliveryAddress, 3, 1000)
+        && isValidString(data.additionalNotes, 0, 1500)
+        && data.items is list
+        && data.items.size() >= 1
+        && data.items.size() <= 50
+        && isValidOrderLocaleState(data)
+        && data.subtotal is number
+        && data.subtotal > 0
+        && data.shippingCost == 0
+        && data.discountAmount == 0
+        && data.finalAmount == data.subtotal
+        && data.subtotalToman is number
+        && data.totalToman is number
+        && data.subtotalUsd is number
+        && data.totalUsd is number
+        && isValidLocalizedText(data.shippingNote, 0, 500)
+        && data.transactionRef == ''
+        && data.paymentAuthority == ''
+        && data.adminNotes == ''
+        && data.isDemo == false
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
+    }
+
+    function isValidOrderTrackingCreate(data, code) {
+      return data.keys().hasAll([
+          'orderId',
+          'trackingCode',
+          'locale',
+          'currency',
+          'paymentMethod',
+          'paymentStatus',
+          'status',
+          'finalAmount',
+          'itemsSummary',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'orderId',
+          'trackingCode',
+          'locale',
+          'currency',
+          'paymentMethod',
+          'paymentStatus',
+          'status',
+          'finalAmount',
+          'itemsSummary',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.orderId)
+        && isValidTrackingCode(code)
+        && data.trackingCode == code
+        && isValidOrderLocaleState(data)
+        && data.finalAmount is number
+        && data.finalAmount > 0
+        && data.itemsSummary is list
+        && data.itemsSummary.size() >= 1
+        && data.itemsSummary.size() <= 50
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
+    }
+
     // =========================================================================
     // Collections
     // =========================================================================
+
+    // Public catalog categories: active categories publicly readable; writes admin-only
+    match /categories/{categoryId} {
+      allow get: if existing().isActive == true || isAdmin();
+      allow list: if resource.data.isActive == true || isAdmin();
+
+      allow create: if isAdmin()
+        && isValidId(categoryId)
+        && isValidCategory(incoming())
+        && (incoming().parentId == '' || exists(/databases/$(database)/documents/categories/$(incoming().parentId)))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidId(categoryId)
+        && isValidCategory(incoming())
+        && (incoming().parentId == '' || incoming().parentId != categoryId)
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isAdmin() && isValidId(categoryId);
+    }
+
+    // Public catalog products: active products publicly readable; inactive drafts & writes admin-only
+    match /products/{productId} {
+      allow get: if existing().isActive == true || isAdmin();
+      allow list: if resource.data.isActive == true || isAdmin();
+
+      allow create: if isAdmin()
+        && isValidId(productId)
+        && isValidProduct(incoming())
+        && exists(/databases/$(database)/documents/categories/$(incoming().categoryId))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidId(productId)
+        && isValidProduct(incoming())
+        && exists(/databases/$(database)/documents/categories/$(incoming().categoryId))
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isAdmin() && isValidId(productId);
+    }
+
     match /quoteRequests/{requestId} {
       // Public visitors may submit a new quote request ONLY with valid schema,
       // initial status == 'new', empty adminNotes, and server timestamps.
@@ -172,6 +593,62 @@ service cloud.firestore {
         && isValidId(adminId)
         && isValidAdminUser(incoming());
       allow delete: if isPrimaryAdminEmail() && adminId != request.auth.uid;
+    }
+
+    // Storefront contact settings configured by admin (used on EN/AR order confirmation; no fake fallbacks)
+    match /settings/{settingId} {
+      allow get: if settingId == 'storeContact' || isAdmin();
+      allow list: if isAdmin();
+      allow create, update: if isAdmin()
+        && settingId == 'storeContact'
+        && isValidStoreContact(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // Customer orders: PII-protected; strict locale-locked creation; clients can never mark orders paid
+    match /orders/{orderId} {
+      allow create: if isValidId(orderId) && isValidOrderCreate(incoming());
+      allow get: if isAdmin() || (isSignedIn() && existing().customerId == request.auth.uid);
+      allow list: if isAdmin() || (isSignedIn() && resource.data.customerId == request.auth.uid);
+      allow update: if isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNotes', 'updatedAt'])
+        && incoming().status in [
+          'pending_confirmation',
+          'pending_review',
+          'under_review',
+          'confirmed',
+          'preparing',
+          'shipped',
+          'delivered',
+          'cancelled',
+          'returned'
+        ]
+        && isValidString(incoming().adminNotes, 0, 3000)
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // PII-free public tracking projection keyed by unguessable trackingCode (get-only, list forbidden)
+    match /orderTracking/{trackingCode} {
+      allow get: if isValidTrackingCode(trackingCode);
+      allow list: if false;
+      allow create: if isValidOrderTrackingCreate(incoming(), trackingCode);
+      allow update: if isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+        && incoming().status in [
+          'pending_confirmation',
+          'pending_review',
+          'under_review',
+          'confirmed',
+          'preparing',
+          'shipped',
+          'delivered',
+          'cancelled',
+          'returned'
+        ]
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
     }
 
     // Default deny everything else

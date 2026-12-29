@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { useStore } from '../../context/StoreContext';
 import { useDrawerA11y } from '../../hooks/useDrawerA11y';
 import { useLocale } from '../../i18n/LocaleContext';
 import { SHOP_TRANSLATIONS } from '../../i18n/shopTranslations';
@@ -26,8 +27,22 @@ import {
   type QuoteRequestRecord,
   type QuoteStatus,
 } from '../../lib/quoteService';
+import { categoriesService } from '../../services/categoriesService';
+import { ordersService } from '../../services/ordersService';
+import { productsService } from '../../services/productsService';
+import type { Category, Order, OrderStatus, Product } from '../../types/commerce';
+import { formatNumber } from '../../utils/format';
+import {
+  evaluateCategoryTranslation,
+  evaluateProductTranslation,
+  evaluateStoreContactTranslation,
+  tr,
+} from '../../utils/localization';
 import { Container } from '../ui/Container';
 import { SectionHeading } from '../ui/SectionHeading';
+import { AdminCategoriesTab } from './AdminCategoriesTab';
+import { AdminContactSettingsTab } from './AdminContactSettingsTab';
+import { AdminProductsTab } from './AdminProductsTab';
 import { AdminSecondaryTab, type AdminTabKey } from './AdminSecondaryTab';
 import { ProtectedImage } from './ProtectedImage';
 
@@ -57,8 +72,17 @@ export function AdminDashboard({ onBackToHome }: AdminDashboardProps) {
     getIdToken,
   } = useAuth();
 
-  const [activeTab, setActiveTab] = useState<AdminTabKey>('quotes');
+  const { storeContact, refreshCatalog, refreshStoreContact } = useStore();
+
+  const [activeTab, setActiveTab] = useState<AdminTabKey>('products');
   const [requests, setRequests] = useState<QuoteRequestRecord[]>([]);
+  const [adminProducts, setAdminProducts] = useState<Product[]>([]);
+  const [adminCategories, setAdminCategories] = useState<Category[]>([]);
+  const [adminOrders, setAdminOrders] = useState<Order[]>([]);
+  const [ordersAdminLoading, setOrdersAdminLoading] = useState(false);
+  const [ordersAdminError, setOrdersAdminError] = useState<string | null>(null);
+  const [catalogAdminLoading, setCatalogAdminLoading] = useState(false);
+  const [catalogAdminError, setCatalogAdminError] = useState<string | null>(null);
   const [loadingList, setLoadingList] = useState(false);
   const [listError, setListError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -117,14 +141,70 @@ export function AdminDashboard({ onBackToHome }: AdminDashboardProps) {
     }
   }, [isAdmin, getIdToken, t.admin.loadError]);
 
+  const loadAdminCatalog = useCallback(async () => {
+    if (!isAdmin) return;
+    setCatalogAdminLoading(true);
+    setCatalogAdminError(null);
+    try {
+      const [prods, cats] = await Promise.all([
+        productsService.listAllForAdmin(),
+        categoriesService.listAllForAdmin(),
+      ]);
+      setAdminProducts(prods);
+      setAdminCategories(cats);
+    } catch {
+      setCatalogAdminError(
+        tr(
+          locale,
+          'خطا در خواندن محصولات یا دسته‌بندی‌ها از Firestore. از انتشار فایل‌های firestore.rules و storage.rules مطمئن شوید.',
+          'Failed to load products or categories from Firestore. Verify firestore.rules are published.',
+          'تعذر تحميل المنتجات أو الفئات من Firestore. يرجى التأكد من نشر firestore.rules و storage.rules.'
+        )
+      );
+    } finally {
+      setCatalogAdminLoading(false);
+    }
+  }, [isAdmin, locale]);
+
+  const loadAdminOrders = useCallback(async () => {
+    if (!isAdmin) return;
+    setOrdersAdminLoading(true);
+    setOrdersAdminError(null);
+    try {
+      const rows = await ordersService.listForAdmin();
+      setAdminOrders(rows);
+    } catch {
+      setOrdersAdminError(
+        tr(
+          locale,
+          'خطا در خواندن سفارش‌ها از Firestore. دسترسی مدیر و انتشار قوانین firestore.rules را بررسی کنید.',
+          'Failed to load orders from Firestore.',
+          'تعذر تحميل الطلبات من Firestore. يرجى التحقق من صلاحية المدير ونشر firestore.rules.'
+        )
+      );
+    } finally {
+      setOrdersAdminLoading(false);
+    }
+  }, [isAdmin, locale]);
+
+  const handleUpdateOrderStatus = useCallback(async (order: Order, nextStatus: OrderStatus) => {
+    const updated = await ordersService.updateStatusAdmin(order, nextStatus);
+    setAdminOrders((prev) => prev.map((row) => (row.id === updated.id ? updated : row)));
+  }, []);
+
   useEffect(() => {
     if (isAdmin) {
       void loadData();
+      void loadAdminCatalog();
+      void loadAdminOrders();
     } else {
       setRequests([]);
+      setAdminProducts([]);
+      setAdminCategories([]);
+      setAdminOrders([]);
       setIdToken(null);
     }
-  }, [isAdmin, loadData]);
+  }, [isAdmin, loadData, loadAdminCatalog, loadAdminOrders]);
 
   const openDetail = async (record: QuoteRequestRecord) => {
     setSelected(record);
@@ -214,6 +294,21 @@ export function AdminDashboard({ onBackToHome }: AdminDashboardProps) {
     if (!date) return t.admin.detail.notProvidedLabel;
     return dateFormatter.format(date);
   };
+
+  const syncOverview = useMemo(() => {
+    const productReports = adminProducts.map((p) => evaluateProductTranslation(p));
+    const categoryReports = adminCategories.map((c) => evaluateCategoryTranslation(c));
+    const contactReport = evaluateStoreContactTranslation(storeContact);
+    const allReports = [...productReports, ...categoryReports, contactReport];
+    return {
+      totalProducts: productReports.length,
+      totalCategories: categoryReports.length,
+      completeCount: allReports.filter((r) => r.status === 'complete').length,
+      incompleteCount: allReports.filter((r) => r.status === 'incomplete').length,
+      reviewCount: allReports.filter((r) => r.status === 'needs_review').length,
+      contactStatus: contactReport.status,
+    };
+  }, [adminProducts, adminCategories, storeContact]);
 
   return (
     <section
@@ -305,12 +400,12 @@ export function AdminDashboard({ onBackToHome }: AdminDashboardProps) {
             <div className="mb-8 flex flex-wrap gap-2 border-b border-[#D6D1C6] pb-4">
               {(
                 [
+                  { key: 'products', label: st.adminTabs.products, live: true },
+                  { key: 'categories', label: st.adminTabs.categories, live: true },
                   { key: 'quotes', label: st.adminTabs.quotes, live: true },
-                  { key: 'products', label: st.adminTabs.products, live: false },
-                  { key: 'categories', label: st.adminTabs.categories, live: false },
-                  { key: 'orders', label: st.adminTabs.orders, live: false },
+                  { key: 'orders', label: st.adminTabs.orders, live: true },
+                  { key: 'content', label: st.adminTabs.content, live: true },
                   { key: 'customers', label: st.adminTabs.customers, live: false },
-                  { key: 'content', label: st.adminTabs.content, live: false },
                 ] as const
               ).map((tab) => {
                 const isActive = activeTab === tab.key;
@@ -320,7 +415,7 @@ export function AdminDashboard({ onBackToHome }: AdminDashboardProps) {
                     type="button"
                     onClick={() => setActiveTab(tab.key)}
                     aria-pressed={isActive}
-                    className={`inline-flex min-h-[40px] cursor-pointer items-center gap-2 border px-4 text-[12px] font-medium transition-colors ${
+                    className={`inline-flex min-h-[44px] cursor-pointer items-center gap-2 border px-4 text-[12px] font-medium transition-colors ${
                       isActive
                         ? 'border-[#141413] bg-[#141413] text-[#FAF9F6]'
                         : 'border-[#D6D1C6] bg-[#FAF9F6] text-[#141413] hover:border-[#9C815D]'
@@ -345,8 +440,61 @@ export function AdminDashboard({ onBackToHome }: AdminDashboardProps) {
               })}
             </div>
 
-            {activeTab !== 'quotes' ? (
-              <AdminSecondaryTab tab={activeTab} />
+            {/* Trilingual Sync Overview Bar */}
+            {(adminProducts.length > 0 || adminCategories.length > 0) && (
+              <div className="mb-6 flex flex-wrap items-center justify-between gap-3 border border-[#D6D1C6] bg-[#FAF9F6] px-4 py-3 text-[12px]">
+                <span className="font-medium text-[#141413]">
+                  {tr(
+                    locale,
+                    'وضعیت هماهنگی سه‌زبانه (FA / EN / AR):',
+                    'Trilingual Sync Status (FA / EN / AR):',
+                    'حالة المزامنة ثلاثية اللغات (FA / EN / AR):'
+                  )}
+                </span>
+                <div className="flex flex-wrap items-center gap-3 tabular-nums">
+                  <span className="border border-[#547A5D]/40 bg-[#EFF5F0] px-2 py-0.5 font-medium text-[#2F5237]">
+                    {tr(locale, 'کامل', 'Complete', 'مكتمل')}: {formatNumber(syncOverview.completeCount, locale)}
+                  </span>
+                  <span className="border border-[#8D4B46]/40 bg-[#F9EFEE] px-2 py-0.5 font-medium text-[#8D4B46]">
+                    {tr(locale, 'ناقص', 'Incomplete', 'ناقص')}: {formatNumber(syncOverview.incompleteCount, locale)}
+                  </span>
+                  <span className="border border-[#9C815D]/50 bg-[#F7F1E6] px-2 py-0.5 font-medium text-[#6B5335]">
+                    {tr(locale, 'نیازمند بررسی', 'Needs Review', 'بحاجة إلى مراجعة')}:{' '}
+                    {formatNumber(syncOverview.reviewCount, locale)}
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {activeTab === 'products' ? (
+              <AdminProductsTab
+                products={adminProducts}
+                categories={adminCategories}
+                loading={catalogAdminLoading}
+                error={catalogAdminError}
+                onRefresh={loadAdminCatalog}
+                onCatalogChanged={refreshCatalog}
+              />
+            ) : activeTab === 'categories' ? (
+              <AdminCategoriesTab
+                categories={adminCategories}
+                products={adminProducts}
+                loading={catalogAdminLoading}
+                error={catalogAdminError}
+                onRefresh={loadAdminCatalog}
+                onCatalogChanged={refreshCatalog}
+              />
+            ) : activeTab === 'content' ? (
+              <AdminContactSettingsTab onSaved={refreshStoreContact} />
+            ) : activeTab !== 'quotes' ? (
+              <AdminSecondaryTab
+                tab={activeTab}
+                orders={adminOrders}
+                ordersLoading={ordersAdminLoading}
+                ordersError={ordersAdminError}
+                onRefreshOrders={loadAdminOrders}
+                onUpdateOrderStatus={handleUpdateOrderStatus}
+              />
             ) : (
               <>
             {/* Toolbar: Search, Filter, Refresh */}

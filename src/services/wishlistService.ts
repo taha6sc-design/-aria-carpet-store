@@ -1,11 +1,9 @@
 import type { WishlistItem } from '../types/commerce';
-import { productsService } from './productsService';
 
 const WISHLIST_STORAGE_KEY = 'aria-carpet-wishlist-v1';
 
 /**
- * Wishlist service layer.
- * Persists favorite product IDs locally for guests, structured for future account sync (`wishlist_items`).
+ * Wishlist persistence layer (hydrated against live Firestore catalog inside StoreContext).
  */
 export const wishlistService = {
   load(): WishlistItem[] {
@@ -16,10 +14,7 @@ export const wishlistService = {
       const parsed = JSON.parse(raw);
       if (!Array.isArray(parsed)) return [];
       return parsed.filter(
-        (item): item is WishlistItem =>
-          item &&
-          typeof item.productId === 'string' &&
-          Boolean(productsService.getByIdSync(item.productId))
+        (item): item is WishlistItem => Boolean(item && typeof item.productId === 'string')
       );
     } catch {
       return [];

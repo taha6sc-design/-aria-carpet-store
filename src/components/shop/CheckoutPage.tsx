@@ -1,10 +1,25 @@
-import { useState, type FormEvent } from 'react';
-import { AlertCircle, CheckCircle2, Info, Loader2 } from 'lucide-react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  CreditCard,
+  ImageOff,
+  Info,
+  Loader2,
+  Mail,
+  MessageCircle,
+  Phone,
+} from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { useLocale } from '../../i18n/LocaleContext';
 import { SHOP_TRANSLATIONS } from '../../i18n/shopTranslations';
+import { ordersService, type ZarinpalStatus } from '../../services/ordersService';
 import type { Order } from '../../types/commerce';
-import { formatDemoPrice, formatNumber } from '../../utils/format';
+import {
+  formatCurrencyAmount,
+  formatNumber,
+  getLocalizedText,
+} from '../../utils/format';
 import { navigateTo } from '../../utils/router';
 import { Container } from '../ui/Container';
 import { SectionHeading } from '../ui/SectionHeading';
@@ -12,8 +27,18 @@ import { SectionHeading } from '../ui/SectionHeading';
 export function CheckoutPage() {
   const { locale } = useLocale();
   const st = SHOP_TRANSLATIONS[locale];
-  const { cartItems, cartCount, cartSubtotalUsd, isCartStockValid, profile, submitDemoOrder } =
-    useStore();
+  const {
+    cartItems,
+    cartCount,
+    cartSubtotal,
+    activeCurrency,
+    activePaymentMethod,
+    isCartStockValid,
+    isCartPriceValid,
+    storeContact,
+    profile,
+    submitOrder,
+  } = useStore();
 
   const [firstName, setFirstName] = useState(profile.firstName);
   const [lastName, setLastName] = useState(profile.lastName);
@@ -21,20 +46,77 @@ export function CheckoutPage() {
   const [email, setEmail] = useState(profile.email);
   const [country, setCountry] = useState(profile.country);
   const [city, setCity] = useState(profile.city);
+  const [postalCode, setPostalCode] = useState(profile.postalCode ?? '');
   const [deliveryAddress, setDeliveryAddress] = useState(profile.address);
   const [additionalNotes, setAdditionalNotes] = useState('');
 
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
   const [confirmedOrder, setConfirmedOrder] = useState<Order | null>(null);
+  const [zarinpalStatus, setZarinpalStatus] = useState<ZarinpalStatus>({
+    configured: false,
+    sandbox: false,
+  });
+  const [paying, setPaying] = useState(false);
+  const [paymentError, setPaymentError] = useState<string | null>(null);
+
+  const isZarinpalMode = activePaymentMethod === 'zarinpal';
+
+  useEffect(() => {
+    if (!isZarinpalMode) return;
+    let active = true;
+    void ordersService.getZarinpalStatus().then((status) => {
+      if (active) setZarinpalStatus(status);
+    });
+    return () => {
+      active = false;
+    };
+  }, [isZarinpalMode]);
+
+  const hasRealContact = Boolean(
+    storeContact.phone ||
+      storeContact.whatsapp ||
+      storeContact.telegram ||
+      storeContact.email ||
+      storeContact.instagram
+  );
 
   const inputClass =
     'mt-1.5 w-full border border-[#D6D1C6] bg-[#FFFFFF] px-4 py-3 text-[14px] text-[#141413] placeholder:text-[#8A8377] focus:border-[#9C815D] focus:outline-none disabled:opacity-60';
   const labelClass = 'flex items-center justify-between text-[13px] font-medium text-[#141413]';
 
+  const handleStartZarinpalPayment = async (orderId: string) => {
+    if (paying) return;
+    setPaymentError(null);
+    setPaying(true);
+    try {
+      const { paymentUrl } = await ordersService.requestZarinpalPayment(orderId);
+      window.location.href = paymentUrl;
+    } catch (err) {
+      const code = err instanceof Error ? err.message : '';
+      if (code === 'ZARINPAL_NOT_CONFIGURED') {
+        setPaymentError(
+          'درگاه پرداخت زرین‌پال هنوز روی سرور پیکربندی نشده است. وضعیت سفارش شما «پرداخت نشده» باقی می‌ماند.'
+        );
+      } else if (code === 'SERVER_DB_NOT_CONFIGURED') {
+        setPaymentError(
+          'دسترسی سمت سرور به پایگاه داده سفارش‌ها پیکربندی نشده است. لطفاً با مدیر فروشگاه تماس بگیرید.'
+        );
+      } else if (code === 'AMOUNT_TOO_LOW') {
+        setPaymentError('مبلغ سفارش برای اتصال به درگاه زرین‌پال کمتر از حداقل مجاز (۱,۰۰۰ تومان) است.');
+      } else {
+        setPaymentError(
+          'اتصال به درگاه زرین‌پال انجام نشد. سفارش شما با وضعیت «پرداخت نشده» ذخیره شده است؛ لطفاً دوباره تلاش کنید.'
+        );
+      }
+      setPaying(false);
+    }
+  };
+
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (submitting) return;
+    if (submitting || submittingRef.current) return;
     setError(null);
 
     if (cartItems.length === 0) {
@@ -44,6 +126,17 @@ export function CheckoutPage() {
 
     if (!isCartStockValid) {
       setError(st.checkout.stockError);
+      return;
+    }
+
+    if (!isCartPriceValid) {
+      setError(
+        locale === 'fa'
+          ? 'قیمت تومانی برخی از محصولات سبد خرید ثبت نشده است. لطفاً سبد خرید را بررسی کنید.'
+          : locale === 'ar'
+            ? 'بعض المنتجات في السلة لا تحتوي على سعر بالدولار الأمريكي.'
+            : 'Some items in your cart do not have a USD price configured.'
+      );
       return;
     }
 
@@ -70,28 +163,66 @@ export function CheckoutPage() {
       return;
     }
 
+    submittingRef.current = true;
     setSubmitting(true);
     try {
-      const order = await submitDemoOrder({
+      const order = await submitOrder({
         customerFirstName: firstName,
         customerLastName: lastName,
         phoneNumber,
         email,
         country,
         city,
+        postalCode,
         deliveryAddress,
         additionalNotes,
         locale,
       });
       setConfirmedOrder(order);
-    } catch {
-      setError(st.checkout.stockError);
+    } catch (err) {
+      const code = err instanceof Error ? err.message : '';
+      if (code === 'CURRENCY_PRICE_UNSET') {
+        setError(
+          locale === 'fa'
+            ? 'قیمت تومانی یکی از فرش‌ها ثبت نشده است.'
+            : locale === 'ar'
+              ? 'لم يُحدد السعر بالدولار لإحدى السجادات في سلتك.'
+              : 'USD price is unset for one of the carpets in your cart.'
+        );
+      } else if (code === 'INSUFFICIENT_STOCK' || code === 'PRODUCT_NOT_FOUND') {
+        setError(st.checkout.stockError);
+      } else {
+        setError(
+          locale === 'fa'
+            ? 'ثبت سفارش در پایگاه داده انجام نشد. لطفاً دوباره تلاش کنید.'
+            : locale === 'ar'
+              ? 'تعذر حفظ الطلب في قاعدة البيانات. يُرجى المحاولة مرة أخرى.'
+              : 'Could not save your order to the database. Please try again.'
+        );
+      }
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };
 
   if (confirmedOrder) {
+    const orderCurrency = confirmedOrder.currency;
+    const orderAmount = confirmedOrder.finalAmount;
+    const orderIsOffline = confirmedOrder.paymentMethod === 'offline_contact';
+    const workingHours = getLocalizedText(storeContact.workingHours, confirmedOrder.locale);
+
+    const confirmationMessage =
+      confirmedOrder.locale === 'en'
+        ? 'Your order has been registered successfully. Please contact our store using the tracking code below to follow up on your order.'
+        : confirmedOrder.locale === 'ar'
+          ? 'تم تسجيل طلبك بنجاح. يُرجى التواصل مع متجرنا باستخدام رمز التتبع أدناه لمتابعة طلبك.'
+          : zarinpalStatus.configured
+            ? `سفارش شما با مبلغ تومانی در پایگاه داده ثبت شد.${
+                zarinpalStatus.sandbox ? ' (محیط آزمایشی Sandbox زرین‌پال)' : ''
+              } برای تکمیل خرید، روی دکمه پرداخت آنلاین زرین‌پال کلیک کنید. تا پیش از تأیید سمت سرور، وضعیت پرداخت «پرداخت نشده» باقی می‌ماند.`
+            : 'سفارش شما با مبلغ تومانی در پایگاه داده ثبت شد. پرداخت آنلاین زرین‌پال پس از تنظیم کلید تجاری درگاه و تأیید سمت سرور فعال خواهد شد و تا آن زمان وضعیت پرداخت «پرداخت نشده» باقی می‌ماند.';
+
     return (
       <section className="min-h-[calc(100vh-4rem)] border-t border-[#E0DCD3] bg-[#F6F5F1] py-16 text-[#141413]">
         <Container className="max-w-2xl">
@@ -111,7 +242,7 @@ export function CheckoutPage() {
                   {st.checkout.confirmedTitle}
                 </h1>
                 <p className="mt-3 text-[15px] leading-[1.85] text-[#4F4B44]">
-                  {st.checkout.confirmedDescription}
+                  {confirmationMessage}
                 </p>
 
                 <dl className="mt-6 space-y-3 border-y border-[#E5E1D8] py-5 text-[14px]">
@@ -121,7 +252,7 @@ export function CheckoutPage() {
                       dir="ltr"
                       className="tabular-nums font-mono text-[16px] font-semibold text-[#141413]"
                     >
-                      {confirmedOrder.referenceNumber}
+                      {confirmedOrder.trackingCode}
                     </dd>
                   </div>
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -131,12 +262,110 @@ export function CheckoutPage() {
                     </dd>
                   </div>
                   <div className="flex flex-wrap items-center justify-between gap-2">
+                    <dt className="text-[#6B655B]">{st.orders.paymentStatusLabel}</dt>
+                    <dd className="border border-[#D6D1C6] bg-[#FFFFFF] px-3 py-1 text-[12px] font-medium text-[#141413]">
+                      {st.orders.paymentStatuses[confirmedOrder.paymentStatus]}
+                    </dd>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <dt className="text-[#6B655B]">{st.cart.finalTotalLabel}</dt>
                     <dd className="tabular-nums font-semibold text-[#141413]">
-                      {formatDemoPrice(confirmedOrder.totalUsd, locale)}
+                      {formatCurrencyAmount(orderAmount, orderCurrency, locale)}
                     </dd>
                   </div>
                 </dl>
+
+                {/* Real Admin-Configured Contact Info for EN/AR offline orders (never fake) */}
+                {orderIsOffline &&
+                  (hasRealContact ? (
+                    <div className="mt-5 border border-[#D4C7B2] bg-[#EFECE5] p-5 text-[13px] text-[#3F392F]">
+                      <h2 className="font-semibold text-[#141413]">
+                        {confirmedOrder.locale === 'ar'
+                          ? 'بيانات التواصل مع المتجر'
+                          : 'Store Contact Information'}
+                      </h2>
+                      <ul className="mt-3 space-y-2">
+                        {storeContact.phone && (
+                          <li className="flex items-center gap-2">
+                            <Phone className="h-4 w-4 text-[#7B6343]" strokeWidth={1.6} />
+                            <a dir="ltr" href={`tel:${storeContact.phone}`} className="hover:underline">
+                              {storeContact.phone}
+                            </a>
+                          </li>
+                        )}
+                        {storeContact.whatsapp && (
+                          <li className="flex items-center gap-2">
+                            <MessageCircle className="h-4 w-4 text-[#7B6343]" strokeWidth={1.6} />
+                            <span dir="ltr">WhatsApp: {storeContact.whatsapp}</span>
+                          </li>
+                        )}
+                        {storeContact.telegram && (
+                          <li className="flex items-center gap-2">
+                            <MessageCircle className="h-4 w-4 text-[#7B6343]" strokeWidth={1.6} />
+                            <span dir="ltr">Telegram: {storeContact.telegram}</span>
+                          </li>
+                        )}
+                        {storeContact.email && (
+                          <li className="flex items-center gap-2">
+                            <Mail className="h-4 w-4 text-[#7B6343]" strokeWidth={1.6} />
+                            <a dir="ltr" href={`mailto:${storeContact.email}`} className="hover:underline">
+                              {storeContact.email}
+                            </a>
+                          </li>
+                        )}
+                        {storeContact.instagram && (
+                          <li dir="ltr" className="text-start">
+                            Instagram: {storeContact.instagram}
+                          </li>
+                        )}
+                        {workingHours && (
+                          <li className="pt-1 text-[12px] text-[#58554F]">{workingHours}</li>
+                        )}
+                      </ul>
+                    </div>
+                  ) : (
+                    <div className="mt-5 border border-[#D4C7B2] bg-[#EFECE5] p-5 text-[13px] leading-[1.75] text-[#3F392F]">
+                      {confirmedOrder.locale === 'ar'
+                        ? 'لم تُضف بيانات التواصل الرسمية للمتجر بعد. يُرجى الاحتفاظ برمز التتبع أعلاه والتحقق من حالة طلبك عبر صفحة تتبع الطلب، وسيتواصل معك فريقنا قريباً.'
+                        : 'Our official store contact channels have not been published yet. Please keep your tracking code above and check the Track Order page while our team reviews your request.'}
+                    </div>
+                  ))}
+
+                {/* Zarinpal redirect action ONLY for Persian orders when backend gateway is configured */}
+                {!orderIsOffline &&
+                  confirmedOrder.paymentStatus === 'unpaid' &&
+                  zarinpalStatus.configured && (
+                    <div className="mt-6 space-y-3">
+                      <button
+                        type="button"
+                        disabled={paying}
+                        onClick={() => void handleStartZarinpalPayment(confirmedOrder.id)}
+                        className="inline-flex min-h-[46px] w-full cursor-pointer items-center justify-center gap-2 border border-[#7B6343] bg-[#7B6343] px-6 text-[14px] font-medium text-[#FAF9F6] transition-colors hover:bg-[#5E492D] disabled:opacity-60"
+                      >
+                        {paying ? (
+                          <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                        ) : (
+                          <CreditCard className="h-4 w-4" strokeWidth={1.6} aria-hidden="true" />
+                        )}
+                        <span>
+                          {paying
+                            ? 'در حال انتقال به درگاه زرین‌پال...'
+                            : zarinpalStatus.sandbox
+                              ? 'پرداخت آزمایشی با زرین‌پال (Sandbox)'
+                              : 'پرداخت آنلاین با زرین‌پال'}
+                        </span>
+                      </button>
+                      {paymentError && (
+                        <div
+                          role="alert"
+                          className="flex items-start gap-2 border border-[#D8B9B6] bg-[#FAF4F3] px-4 py-3 text-[12px] text-[#7A3530]"
+                        >
+                          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                          <span>{paymentError}</span>
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                 <p className="mt-4 text-[12px] leading-[1.7] text-[#6B655B]">
                   {st.checkout.demoModeNote}
@@ -146,7 +375,7 @@ export function CheckoutPage() {
                   <button
                     type="button"
                     onClick={() =>
-                      navigateTo({ page: 'track', ref: confirmedOrder.referenceNumber })
+                      navigateTo({ page: 'track', ref: confirmedOrder.trackingCode })
                     }
                     className="min-h-[44px] cursor-pointer border border-[#141413] bg-[#141413] px-6 text-[13px] font-medium text-[#FAF9F6] hover:border-[#7B6343] hover:bg-[#7B6343]"
                   >
@@ -181,12 +410,30 @@ export function CheckoutPage() {
           tone="light"
         />
 
-        {/* Explicit No Online Payment Notice */}
+        {/* Locale-specific payment notice (STRICT: Zarinpal for fa only, NO online payment for en/ar) */}
         <div className="mt-8 flex items-start gap-3 border border-[#D4C7B2] bg-[#EFECE5] px-5 py-4 text-[13px] text-[#3F392F]">
-          <Info className="mt-0.5 h-5 w-5 shrink-0 text-[#7B6343]" strokeWidth={1.6} aria-hidden="true" />
+          {isZarinpalMode ? (
+            <CreditCard className="mt-0.5 h-5 w-5 shrink-0 text-[#7B6343]" strokeWidth={1.6} aria-hidden="true" />
+          ) : (
+            <Info className="mt-0.5 h-5 w-5 shrink-0 text-[#7B6343]" strokeWidth={1.6} aria-hidden="true" />
+          )}
           <div>
-            <p className="font-semibold text-[#141413]">{st.checkout.noPaymentNoticeTitle}</p>
-            <p className="mt-1 leading-[1.75]">{st.checkout.noPaymentNoticeBody}</p>
+            <p className="font-semibold text-[#141413]">
+              {isZarinpalMode
+                ? 'پرداخت ریالی از طریق درگاه بانکی زرین‌پال (تومان)'
+                : st.checkout.noPaymentNoticeTitle}
+            </p>
+            <p className="mt-1 leading-[1.75]">
+              {isZarinpalMode
+                ? zarinpalStatus.configured
+                  ? `سفارش‌های نسخه فارسی بر مبنای قیمت تومانی در پایگاه داده ثبت و به درگاه رسمی زرین‌پال${
+                      zarinpalStatus.sandbox ? ' (حالت آزمایشی Sandbox)' : ''
+                    } متصل می‌شوند. تأیید پرداخت فقط در سمت سرور انجام می‌گیرد.`
+                  : 'سفارش‌های نسخه فارسی بر مبنای قیمت تومانی در پایگاه داده ثبت می‌شوند. تا پیش از اتصال کلید تجاری زرین‌پال روی سرور، سفارش با وضعیت پرداخت «پرداخت نشده» ذخیره می‌گردد.'
+                : locale === 'ar'
+                  ? 'يتم احتساب الأسعار بالدولار الأمريكي (USD). بعد إرسال الطلب ستحصل على رمز تتبع للتواصل مباشرة مع متجرنا ومتابعة الطلب دون دفع إلكتروني.'
+                  : 'Prices are calculated in USD. After submitting your order, you will receive a tracking code to contact our store directly and follow up on your order without online payment.'}
+            </p>
           </div>
         </div>
 
@@ -308,6 +555,25 @@ export function CheckoutPage() {
                     className={inputClass}
                   />
                 </div>
+                <div>
+                  <label htmlFor="co-postal" className={labelClass}>
+                    <span>
+                      {locale === 'fa' ? 'کد پستی' : locale === 'ar' ? 'الرمز البريدي' : 'Postal Code'}
+                    </span>
+                    <span className="text-[11px] font-normal text-[#7A7368]">
+                      {st.checkout.fields.optional}
+                    </span>
+                  </label>
+                  <input
+                    id="co-postal"
+                    type="text"
+                    dir="ltr"
+                    value={postalCode}
+                    onChange={(e) => setPostalCode(e.target.value)}
+                    disabled={submitting}
+                    className={`${inputClass} tabular-nums text-start`}
+                  />
+                </div>
                 <div className="sm:col-span-2">
                   <label htmlFor="co-address" className={labelClass}>
                     <span>
@@ -360,26 +626,36 @@ export function CheckoutPage() {
               </h2>
 
               <ul className="mt-5 divide-y divide-[#E5E1D8] border-y border-[#E5E1D8]">
-                {cartItems.map(({ product, quantity, lineTotalUsd }) => (
-                  <li key={product.id} className="flex gap-3 py-4">
-                    <img
-                      src={product.mainImageUrl}
-                      alt={product.name[locale]}
-                      className="h-16 w-14 shrink-0 border border-[#D9D5CC] object-cover"
-                    />
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-[13px] font-medium text-[#141413]">
-                        {product.name[locale]}
+                {cartItems.map(({ product, quantity, unitPrice, lineTotal, hasValidCurrencyPrice }) => {
+                  const title = getLocalizedText(product.name, locale, product.sku);
+                  return (
+                    <li key={product.id} className="flex gap-3 py-4">
+                      {product.mainImageUrl ? (
+                        <img
+                          src={product.mainImageUrl}
+                          alt={title}
+                          className="h-16 w-14 shrink-0 border border-[#D9D5CC] object-cover"
+                        />
+                      ) : (
+                        <div className="flex h-16 w-14 shrink-0 items-center justify-center border border-[#D9D5CC] bg-[#ECE9E2] text-[#8A8377]">
+                          <ImageOff className="h-4 w-4" strokeWidth={1.4} />
+                        </div>
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-[13px] font-medium text-[#141413]">{title}</p>
+                        <p className="tabular-nums mt-0.5 text-[12px] text-[#6B655B]">
+                          {formatNumber(quantity, locale)} ×{' '}
+                          {formatCurrencyAmount(unitPrice, activeCurrency, locale)}
+                        </p>
+                      </div>
+                      <p className="tabular-nums shrink-0 text-[13px] font-medium text-[#141413]">
+                        {hasValidCurrencyPrice
+                          ? formatCurrencyAmount(lineTotal, activeCurrency, locale)
+                          : '—'}
                       </p>
-                      <p className="tabular-nums mt-0.5 text-[12px] text-[#6B655B]">
-                        {formatNumber(quantity, locale)} × {formatDemoPrice(product.priceUsd, locale)}
-                      </p>
-                    </div>
-                    <p className="tabular-nums shrink-0 text-[13px] font-medium text-[#141413]">
-                      {formatDemoPrice(lineTotalUsd, locale)}
-                    </p>
-                  </li>
-                ))}
+                    </li>
+                  );
+                })}
               </ul>
 
               <dl className="mt-5 space-y-2.5 border-b border-[#E5E1D8] pb-5 text-[13px]">
@@ -390,7 +666,7 @@ export function CheckoutPage() {
                 <div className="flex justify-between">
                   <dt className="text-[#58554F]">{st.cart.subtotalLabel}</dt>
                   <dd className="tabular-nums font-medium">
-                    {formatDemoPrice(cartSubtotalUsd, locale)}
+                    {formatCurrencyAmount(cartSubtotal, activeCurrency, locale)}
                   </dd>
                 </div>
                 <div className="flex justify-between">
@@ -404,18 +680,22 @@ export function CheckoutPage() {
                   {st.cart.finalTotalLabel}
                 </span>
                 <span className="tabular-nums text-[20px] font-semibold text-[#141413]">
-                  {formatDemoPrice(cartSubtotalUsd, locale)}
+                  {formatCurrencyAmount(cartSubtotal, activeCurrency, locale)}
                 </span>
               </div>
 
               <button
                 type="submit"
-                disabled={submitting || !isCartStockValid}
+                disabled={submitting || !isCartStockValid || !isCartPriceValid}
                 className="mt-6 inline-flex min-h-[48px] w-full cursor-pointer items-center justify-center gap-2 border border-[#141413] bg-[#141413] text-[14px] font-medium text-[#FAF9F6] transition-colors hover:border-[#7B6343] hover:bg-[#7B6343] disabled:opacity-60"
               >
                 {submitting && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
                 <span>
-                  {submitting ? st.checkout.submittingLabel : st.checkout.submitOrderLabel}
+                  {submitting
+                    ? st.checkout.submittingLabel
+                    : isZarinpalMode
+                      ? 'ثبت سفارش و آماده‌سازی پرداخت زرین‌پال'
+                      : st.checkout.submitOrderLabel}
                 </span>
               </button>
 

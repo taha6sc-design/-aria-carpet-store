@@ -5,11 +5,13 @@ import dotenv from 'dotenv';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth, type DecodedIdToken } from 'firebase-admin/auth';
+import { FieldValue, getFirestore, type Firestore } from 'firebase-admin/firestore';
 
 dotenv.config();
 
 interface FirebaseAppletConfig {
   projectId: string;
+  firestoreDatabaseId?: string;
 }
 
 const configPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
@@ -22,6 +24,40 @@ const firebaseApp =
     ? getApp()
     : initializeApp({ projectId: firebaseConfig.projectId });
 const adminAuth = getAuth(firebaseApp);
+
+function getAdminFirestore(): Firestore {
+  const dbId = firebaseConfig.firestoreDatabaseId;
+  if (dbId && dbId !== '(default)') {
+    return getFirestore(firebaseApp, dbId);
+  }
+  return getFirestore(firebaseApp);
+}
+
+const ZARINPAL_MERCHANT_ID = (process.env.ZARINPAL_MERCHANT_ID ?? '').trim();
+const ZARINPAL_SANDBOX = (process.env.ZARINPAL_SANDBOX ?? '').toLowerCase() === 'true';
+const ZARINPAL_API_BASE = ZARINPAL_SANDBOX
+  ? 'https://sandbox.zarinpal.com'
+  : 'https://payment.zarinpal.com';
+const SAFE_ORDER_ID_PATTERN = /^[A-Za-z0-9_-]{8,128}$/;
+const SAFE_AUTHORITY_PATTERN = /^[A-Za-z0-9_-]{10,120}$/;
+
+function resolvePublicAppUrl(): string | null {
+  const raw = (process.env.APP_URL ?? '').trim().replace(/\/+$/, '');
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw);
+    if (
+      parsed.protocol === 'https:' ||
+      (parsed.protocol === 'http:' &&
+        (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1'))
+    ) {
+      return parsed.origin;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
 
 const PRIMARY_ADMIN_EMAIL = 'taha6sc@gmail.com';
 const extraAdmins = (process.env.ADMIN_EMAILS ?? '')
@@ -318,6 +354,252 @@ async function startServer() {
       res.status(204).end();
     } catch {
       res.status(500).json({ error: 'Unable to delete image.' });
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // Zarinpal v4 Payment Gateway (Server-Authoritative — Iranian Toman Orders)
+  // ---------------------------------------------------------------------------
+  app.get('/api/payments/zarinpal/status', (_req, res) => {
+    res.json({
+      configured: Boolean(ZARINPAL_MERCHANT_ID && resolvePublicAppUrl()),
+      sandbox: ZARINPAL_SANDBOX,
+    });
+  });
+
+  app.post(
+    '/api/payments/zarinpal/request',
+    express.json({ limit: '16kb' }),
+    async (req, res) => {
+      const appUrl = resolvePublicAppUrl();
+      if (!ZARINPAL_MERCHANT_ID || !appUrl) {
+        res.status(503).json({ error: 'ZARINPAL_NOT_CONFIGURED' });
+        return;
+      }
+
+      const rawOrderId =
+        req.body && typeof req.body === 'object' ? String(req.body.orderId ?? '').trim() : '';
+      if (!SAFE_ORDER_ID_PATTERN.test(rawOrderId)) {
+        res.status(400).json({ error: 'INVALID_ORDER_ID' });
+        return;
+      }
+
+      const adminDb = getAdminFirestore();
+      let orderSnap;
+      try {
+        orderSnap = await adminDb.collection('orders').doc(rawOrderId).get();
+      } catch (err) {
+        console.error('Zarinpal request: failed to read order from Firestore', err instanceof Error ? err.message : 'unknown');
+        res.status(503).json({ error: 'SERVER_DB_NOT_CONFIGURED' });
+        return;
+      }
+
+      if (!orderSnap.exists) {
+        res.status(404).json({ error: 'ORDER_NOT_FOUND' });
+        return;
+      }
+
+      const order = orderSnap.data() ?? {};
+      if (order.locale !== 'fa' || order.currency !== 'IRT' || order.paymentMethod !== 'zarinpal') {
+        res.status(400).json({ error: 'ORDER_NOT_ELIGIBLE_FOR_ZARINPAL' });
+        return;
+      }
+      if (order.paymentStatus === 'paid') {
+        res.status(409).json({ error: 'ORDER_ALREADY_PAID' });
+        return;
+      }
+      if (order.status === 'cancelled') {
+        res.status(409).json({ error: 'ORDER_CANCELLED' });
+        return;
+      }
+
+      // Amount strictly comes from the persisted order document (NEVER from client body)
+      const amountToman = Number(order.finalAmount);
+      if (!Number.isInteger(amountToman) || amountToman < 1000) {
+        res.status(400).json({ error: 'INVALID_ORDER_AMOUNT' });
+        return;
+      }
+
+      const trackingCode = String(order.trackingCode ?? rawOrderId);
+      const callbackUrl = `${appUrl}/api/payments/zarinpal/callback?orderId=${encodeURIComponent(rawOrderId)}`;
+
+      try {
+        const zpResponse = await fetch(`${ZARINPAL_API_BASE}/pg/v4/payment/request.json`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
+          body: JSON.stringify({
+            merchant_id: ZARINPAL_MERCHANT_ID,
+            amount: amountToman,
+            currency: 'IRT',
+            callback_url: callbackUrl,
+            description: `ARIA CARPET Order ${trackingCode}`,
+            metadata: {
+              order_id: trackingCode,
+            },
+          }),
+        });
+
+        const zpJson = (await zpResponse.json().catch(() => ({}))) as {
+          data?: { code?: number; authority?: string };
+          errors?: unknown;
+        };
+
+        if (!zpResponse.ok || zpJson.data?.code !== 100 || !zpJson.data?.authority) {
+          console.error('Zarinpal request rejected:', zpJson.data?.code ?? zpResponse.status);
+          res.status(502).json({ error: 'ZARINPAL_GATEWAY_REJECTED' });
+          return;
+        }
+
+        const authority = zpJson.data.authority;
+        await adminDb.collection('orders').doc(rawOrderId).update({
+          paymentAuthority: authority,
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+
+        res.json({
+          authority,
+          paymentUrl: `${ZARINPAL_API_BASE}/pg/StartPay/${encodeURIComponent(authority)}`,
+        });
+      } catch (err) {
+        console.error('Zarinpal request network error:', err instanceof Error ? err.message : 'unknown');
+        res.status(502).json({ error: 'ZARINPAL_NETWORK_ERROR' });
+      }
+    }
+  );
+
+  app.get('/api/payments/zarinpal/callback', async (req, res) => {
+    const orderId = String(req.query.orderId ?? '').trim();
+    const authority = String(req.query.Authority ?? '').trim();
+    const status = String(req.query.Status ?? '').trim();
+
+    if (!ZARINPAL_MERCHANT_ID || !SAFE_ORDER_ID_PATTERN.test(orderId) || !SAFE_AUTHORITY_PATTERN.test(authority)) {
+      res.redirect('/#/track?payment=error');
+      return;
+    }
+
+    const adminDb = getAdminFirestore();
+    const orderRef = adminDb.collection('orders').doc(orderId);
+
+    let orderSnap;
+    try {
+      orderSnap = await orderRef.get();
+    } catch {
+      res.redirect('/#/track?payment=error');
+      return;
+    }
+
+    if (!orderSnap.exists) {
+      res.redirect('/#/track?payment=error');
+      return;
+    }
+
+    const order = orderSnap.data() ?? {};
+    const trackingCode = String(order.trackingCode ?? '');
+    const trackingRef = trackingCode ? adminDb.collection('orderTracking').doc(trackingCode) : null;
+    const refParam = trackingCode ? `ref=${encodeURIComponent(trackingCode)}&` : '';
+
+    // Prevent double-verification mutation if already marked paid
+    if (order.paymentStatus === 'paid') {
+      res.redirect(`/#/track?${refParam}payment=success`);
+      return;
+    }
+
+    // Reject forged or mismatched authority tokens
+    if (!order.paymentAuthority || order.paymentAuthority !== authority) {
+      res.redirect(`/#/track?${refParam}payment=failed`);
+      return;
+    }
+
+    if (status !== 'OK') {
+      try {
+        const batch = adminDb.batch();
+        batch.update(orderRef, {
+          paymentStatus: 'failed',
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+        if (trackingRef) {
+          batch.update(trackingRef, {
+            paymentStatus: 'failed',
+            updatedAt: FieldValue.serverTimestamp(),
+          });
+        }
+        await batch.commit();
+      } catch {
+        // Keep safe redirect even if failure status write fails
+      }
+      res.redirect(`/#/track?${refParam}payment=cancelled`);
+      return;
+    }
+
+    const amountToman = Number(order.finalAmount);
+    if (!Number.isInteger(amountToman) || amountToman < 1000) {
+      res.redirect(`/#/track?${refParam}payment=failed`);
+      return;
+    }
+
+    try {
+      const verifyResponse = await fetch(`${ZARINPAL_API_BASE}/pg/v4/payment/verify.json`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          merchant_id: ZARINPAL_MERCHANT_ID,
+          amount: amountToman,
+          authority,
+        }),
+      });
+
+      const verifyJson = (await verifyResponse.json().catch(() => ({}))) as {
+        data?: { code?: number; ref_id?: number | string; card_pan?: string };
+      };
+      const code = verifyJson.data?.code;
+      const refId = verifyJson.data?.ref_id ? String(verifyJson.data.ref_id) : '';
+
+      if (verifyResponse.ok && (code === 100 || code === 101) && refId) {
+        await adminDb.runTransaction(async (tx) => {
+          const fresh = await tx.get(orderRef);
+          if (!fresh.exists) return;
+          if (fresh.data()?.paymentStatus === 'paid') return;
+          tx.update(orderRef, {
+            paymentStatus: 'paid',
+            status: 'confirmed',
+            transactionRef: refId,
+            updatedAt: FieldValue.serverTimestamp(),
+          });
+          if (trackingRef) {
+            tx.update(trackingRef, {
+              paymentStatus: 'paid',
+              status: 'confirmed',
+              updatedAt: FieldValue.serverTimestamp(),
+            });
+          }
+        });
+        res.redirect(`/#/track?${refParam}payment=success`);
+        return;
+      }
+
+      console.error('Zarinpal verify failed:', code ?? verifyResponse.status);
+      const failBatch = adminDb.batch();
+      failBatch.update(orderRef, {
+        paymentStatus: 'failed',
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+      if (trackingRef) {
+        failBatch.update(trackingRef, {
+          paymentStatus: 'failed',
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+      }
+      await failBatch.commit();
+      res.redirect(`/#/track?${refParam}payment=failed`);
+    } catch (err) {
+      console.error('Zarinpal verify network error:', err instanceof Error ? err.message : 'unknown');
+      res.redirect(`/#/track?${refParam}payment=error`);
     }
   });
 

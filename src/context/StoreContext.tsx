@@ -8,32 +8,65 @@ import {
   type ReactNode,
 } from 'react';
 import { useAuth } from './AuthContext';
+import { useLocale } from '../i18n/LocaleContext';
 import { cartService } from '../services/cartService';
+import { categoriesService } from '../services/categoriesService';
 import { customersService } from '../services/customersService';
 import { ordersService, type SubmitOrderInput } from '../services/ordersService';
 import { productsService } from '../services/productsService';
+import { EMPTY_STORE_CONTACT, storeSettingsService } from '../services/storeSettingsService';
 import { wishlistService } from '../services/wishlistService';
 import type {
   CartItem,
+  Category,
+  CurrencyCode,
   Order,
   OrderStatus,
+  PaymentMethod,
   Product,
   Profile,
+  StoreContactSettings,
   WishlistItem,
 } from '../types/commerce';
+import {
+  getProductPriceForCurrency,
+  hasValidPriceForLocale,
+  resolveCurrencyForLocale,
+  resolvePaymentMethodForLocale,
+} from '../utils/format';
 
 export interface HydratedCartItem {
   product: Product;
   quantity: number;
-  lineTotalUsd: number;
+  unitPrice: number;
+  lineTotal: number;
+  lineTotalUsd: number; // alias when USD
   isStockValid: boolean;
+  hasValidCurrencyPrice: boolean;
 }
 
 interface StoreContextValue {
+  // Live Firestore catalog (NO demo products mixed into storefront)
+  catalogProducts: Product[];
+  catalogCategories: Category[];
+  catalogLoading: boolean;
+  catalogError: string | null;
+  refreshCatalog: () => Promise<void>;
+
+  // Admin-configured real storefront contact details
+  storeContact: StoreContactSettings;
+  refreshStoreContact: () => Promise<void>;
+
+  // Locale-driven currency & payment mode (fa -> IRT/zarinpal, en/ar -> USD/offline_contact)
+  activeCurrency: CurrencyCode;
+  activePaymentMethod: PaymentMethod;
+
   cartItems: HydratedCartItem[];
   cartCount: number;
+  cartSubtotal: number;
   cartSubtotalUsd: number;
   isCartStockValid: boolean;
+  isCartPriceValid: boolean;
   isCartOpen: boolean;
   openCart: () => void;
   closeCart: () => void;
@@ -50,9 +83,13 @@ interface StoreContextValue {
   moveWishlistToCart: (productId: string) => { ok: boolean; reason?: string };
 
   orders: Order[];
-  submitDemoOrder: (input: Omit<SubmitOrderInput, 'cartItems' | 'customerId'>) => Promise<Order>;
-  findOrderByReference: (referenceNumber: string) => Order | null;
-  updateDemoOrderStatus: (orderId: string, status: OrderStatus) => void;
+  ordersLoading: boolean;
+  refreshCustomerOrders: () => Promise<void>;
+  submitOrder: (
+    input: Omit<SubmitOrderInput, 'cartItems' | 'customerId' | 'catalogProducts'>
+  ) => Promise<Order>;
+  findOrderTracking: (referenceNumber: string) => Promise<import('../types/commerce').OrderTracking | null>;
+  updateOrderStatus: (order: Order, status: OrderStatus) => Promise<Order>;
 
   profile: Profile;
   saveProfile: (next: Omit<Profile, 'id' | 'updatedAt' | 'role'>) => void;
@@ -62,10 +99,22 @@ const StoreContext = createContext<StoreContextValue | null>(null);
 
 export function StoreProvider({ children }: { children: ReactNode }) {
   const { user, isAdmin } = useAuth();
+  const { locale } = useLocale();
+
+  const activeCurrency = resolveCurrencyForLocale(locale);
+  const activePaymentMethod = resolvePaymentMethodForLocale(locale);
+
+  const [catalogProducts, setCatalogProducts] = useState<Product[]>([]);
+  const [catalogCategories, setCatalogCategories] = useState<Category[]>([]);
+  const [catalogLoading, setCatalogLoading] = useState(true);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
+  const [storeContact, setStoreContact] = useState<StoreContactSettings>(EMPTY_STORE_CONTACT);
+
   const [rawCart, setRawCart] = useState<CartItem[]>(() => cartService.load());
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [wishlist, setWishlist] = useState<WishlistItem[]>(() => wishlistService.load());
-  const [orders, setOrders] = useState<Order[]>(() => ordersService.loadAll());
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [ordersLoading, setOrdersLoading] = useState(false);
   const [profile, setProfile] = useState<Profile>(() => {
     const saved = customersService.loadProfile(null);
     return (
@@ -77,12 +126,62 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         email: '',
         country: '',
         city: '',
+        postalCode: '',
         address: '',
         role: 'customer',
         updatedAt: '',
       }
     );
   });
+
+  const refreshCatalog = useCallback(async () => {
+    setCatalogLoading(true);
+    setCatalogError(null);
+    try {
+      const [products, categories] = await Promise.all([
+        productsService.listActive(),
+        categoriesService.listActive(),
+      ]);
+      setCatalogProducts(products);
+      setCatalogCategories(categories);
+    } catch {
+      setCatalogError('CATALOG_LOAD_ERROR');
+      setCatalogProducts([]);
+      setCatalogCategories([]);
+    } finally {
+      setCatalogLoading(false);
+    }
+  }, []);
+
+  const refreshStoreContact = useCallback(async () => {
+    const contact = await storeSettingsService.getContact();
+    setStoreContact(contact);
+  }, []);
+
+  const refreshCustomerOrders = useCallback(async () => {
+    if (!user) {
+      setOrders([]);
+      return;
+    }
+    setOrdersLoading(true);
+    try {
+      const rows = await ordersService.listForCustomer(user.uid);
+      setOrders(rows);
+    } catch {
+      setOrders([]);
+    } finally {
+      setOrdersLoading(false);
+    }
+  }, [user]);
+
+  useEffect(() => {
+    void refreshCatalog();
+    void refreshStoreContact();
+  }, [refreshCatalog, refreshStoreContact]);
+
+  useEffect(() => {
+    void refreshCustomerOrders();
+  }, [refreshCustomerOrders]);
 
   useEffect(() => {
     cartService.save(rawCart);
@@ -97,6 +196,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (saved) {
       setProfile({
         ...saved,
+        postalCode: (saved as Partial<Profile>).postalCode ?? '',
         email: saved.email || user?.email || '',
         role: isAdmin ? 'admin' : 'customer',
       });
@@ -110,6 +210,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         email: user.email ?? '',
         country: '',
         city: '',
+        postalCode: '',
         address: '',
         role: isAdmin ? 'admin' : 'customer',
         updatedAt: '',
@@ -117,32 +218,43 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }
   }, [user, isAdmin]);
 
+  const productById = useMemo(
+    () => new Map(catalogProducts.map((p) => [p.id, p])),
+    [catalogProducts]
+  );
+
   const cartItems = useMemo<HydratedCartItem[]>(() => {
     const list: HydratedCartItem[] = [];
     for (const entry of rawCart) {
-      const product = productsService.getByIdSync(entry.productId);
-      if (!product) continue;
+      const product = productById.get(entry.productId);
+      if (!product || !product.isActive) continue;
+      const unitPrice = getProductPriceForCurrency(product, activeCurrency);
+      const hasValidCurrencyPrice = unitPrice > 0;
       const isStockValid =
         product.availability !== 'out_of_stock' &&
         entry.quantity >= 1 &&
         entry.quantity <= product.stockQuantity;
+      const lineTotal = hasValidCurrencyPrice ? unitPrice * entry.quantity : 0;
       list.push({
         product,
         quantity: entry.quantity,
-        lineTotalUsd: product.priceUsd * entry.quantity,
+        unitPrice,
+        lineTotal,
+        lineTotalUsd: activeCurrency === 'USD' ? lineTotal : 0,
         isStockValid,
+        hasValidCurrencyPrice,
       });
     }
     return list;
-  }, [rawCart]);
+  }, [rawCart, productById, activeCurrency]);
 
   const cartCount = useMemo(
     () => cartItems.reduce((sum, item) => sum + item.quantity, 0),
     [cartItems]
   );
 
-  const cartSubtotalUsd = useMemo(
-    () => cartItems.reduce((sum, item) => sum + item.lineTotalUsd, 0),
+  const cartSubtotal = useMemo(
+    () => cartItems.reduce((sum, item) => sum + item.lineTotal, 0),
     [cartItems]
   );
 
@@ -151,47 +263,61 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [cartItems]
   );
 
-  const addToCart = useCallback((productId: string, quantity = 1) => {
-    const product = productsService.getByIdSync(productId);
-    if (!product) return { ok: false, reason: 'not_found' };
-    if (product.availability === 'out_of_stock' || product.stockQuantity <= 0) {
-      return { ok: false, reason: 'out_of_stock' };
-    }
+  const isCartPriceValid = useMemo(
+    () => cartItems.length > 0 && cartItems.every((item) => item.hasValidCurrencyPrice),
+    [cartItems]
+  );
 
-    let capped = false;
-    setRawCart((prev) => {
-      const existing = prev.find((item) => item.productId === productId);
-      if (existing) {
-        const nextQty = Math.min(product.stockQuantity, existing.quantity + quantity);
-        if (nextQty === existing.quantity && quantity > 0) {
-          capped = true;
-        }
-        return prev.map((item) =>
-          item.productId === productId ? { ...item, quantity: nextQty } : item
-        );
+  const addToCart = useCallback(
+    (productId: string, quantity = 1) => {
+      const product = productById.get(productId);
+      if (!product || !product.isActive) return { ok: false, reason: 'not_found' };
+      if (!hasValidPriceForLocale(product, locale)) {
+        return { ok: false, reason: 'price_unset' };
       }
-      const safeQty = Math.max(1, Math.min(product.stockQuantity, quantity));
-      return [...prev, { productId, quantity: safeQty, addedAt: new Date().toISOString() }];
-    });
+      if (product.availability === 'out_of_stock' || product.stockQuantity <= 0) {
+        return { ok: false, reason: 'out_of_stock' };
+      }
 
-    if (capped) return { ok: false, reason: 'max_stock' };
-    return { ok: true };
-  }, []);
+      let capped = false;
+      setRawCart((prev) => {
+        const existing = prev.find((item) => item.productId === productId);
+        if (existing) {
+          const nextQty = Math.min(product.stockQuantity, existing.quantity + quantity);
+          if (nextQty === existing.quantity && quantity > 0) {
+            capped = true;
+          }
+          return prev.map((item) =>
+            item.productId === productId ? { ...item, quantity: nextQty } : item
+          );
+        }
+        const safeQty = Math.max(1, Math.min(product.stockQuantity, quantity));
+        return [...prev, { productId, quantity: safeQty, addedAt: new Date().toISOString() }];
+      });
 
-  const updateCartQuantity = useCallback((productId: string, quantity: number) => {
-    const product = productsService.getByIdSync(productId);
-    if (!product) return;
-    if (quantity <= 0) {
-      setRawCart((prev) => prev.filter((item) => item.productId !== productId));
-      return;
-    }
-    const clamped = Math.min(product.stockQuantity, Math.max(1, quantity));
-    setRawCart((prev) =>
-      prev.map((item) =>
-        item.productId === productId ? { ...item, quantity: clamped } : item
-      )
-    );
-  }, []);
+      if (capped) return { ok: false, reason: 'max_stock' };
+      return { ok: true };
+    },
+    [productById, locale]
+  );
+
+  const updateCartQuantity = useCallback(
+    (productId: string, quantity: number) => {
+      const product = productById.get(productId);
+      if (!product) return;
+      if (quantity <= 0) {
+        setRawCart((prev) => prev.filter((item) => item.productId !== productId));
+        return;
+      }
+      const clamped = Math.min(product.stockQuantity, Math.max(1, quantity));
+      setRawCart((prev) =>
+        prev.map((item) =>
+          item.productId === productId ? { ...item, quantity: clamped } : item
+        )
+      );
+    },
+    [productById]
+  );
 
   const removeFromCart = useCallback((productId: string) => {
     setRawCart((prev) => prev.filter((item) => item.productId !== productId));
@@ -207,11 +333,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const wishlistProducts = useMemo<Product[]>(() => {
     const list: Product[] = [];
     for (const item of wishlist) {
-      const product = productsService.getByIdSync(item.productId);
-      if (product) list.push(product);
+      const product = productById.get(item.productId);
+      if (product && product.isActive) list.push(product);
     }
     return list;
-  }, [wishlist]);
+  }, [wishlist, productById]);
 
   const isWishlisted = useCallback(
     (productId: string) => wishlist.some((item) => item.productId === productId),
@@ -255,29 +381,31 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [addToCart]
   );
 
-  const submitDemoOrder = useCallback(
-    async (input: Omit<SubmitOrderInput, 'cartItems' | 'customerId'>) => {
-      const created = await ordersService.createDemoOrder({
+  const submitOrder = useCallback(
+    async (input: Omit<SubmitOrderInput, 'cartItems' | 'customerId' | 'catalogProducts'>) => {
+      const created = await ordersService.createOrderSnapshot({
         ...input,
         customerId: user?.uid ?? null,
         cartItems: rawCart,
+        catalogProducts,
       });
       setOrders((prev) => [created, ...prev]);
       setRawCart([]);
       cartService.clear();
       return created;
     },
-    [rawCart, user]
+    [rawCart, user, catalogProducts]
   );
 
-  const findOrderByReference = useCallback(
-    (referenceNumber: string) => ordersService.findByReference(referenceNumber),
+  const findOrderTracking = useCallback(
+    (referenceNumber: string) => ordersService.findPublicTracking(referenceNumber),
     []
   );
 
-  const updateDemoOrderStatus = useCallback((orderId: string, status: OrderStatus) => {
-    const next = ordersService.updateStatus(orderId, status);
-    setOrders(next);
+  const updateOrderStatus = useCallback(async (order: Order, status: OrderStatus) => {
+    const updated = await ordersService.updateStatusAdmin(order, status);
+    setOrders((prev) => prev.map((row) => (row.id === updated.id ? updated : row)));
+    return updated;
   }, []);
 
   const saveProfile = useCallback(
@@ -298,10 +426,21 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<StoreContextValue>(
     () => ({
+      catalogProducts,
+      catalogCategories,
+      catalogLoading,
+      catalogError,
+      refreshCatalog,
+      storeContact,
+      refreshStoreContact,
+      activeCurrency,
+      activePaymentMethod,
       cartItems,
       cartCount,
-      cartSubtotalUsd,
+      cartSubtotal,
+      cartSubtotalUsd: activeCurrency === 'USD' ? cartSubtotal : 0,
       isCartStockValid,
+      isCartPriceValid,
       isCartOpen,
       openCart: () => setIsCartOpen(true),
       closeCart: () => setIsCartOpen(false),
@@ -316,17 +455,29 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       removeFromWishlist,
       moveWishlistToCart,
       orders,
-      submitDemoOrder,
-      findOrderByReference,
-      updateDemoOrderStatus,
+      ordersLoading,
+      refreshCustomerOrders,
+      submitOrder,
+      findOrderTracking,
+      updateOrderStatus,
       profile,
       saveProfile,
     }),
     [
+      catalogProducts,
+      catalogCategories,
+      catalogLoading,
+      catalogError,
+      refreshCatalog,
+      storeContact,
+      refreshStoreContact,
+      activeCurrency,
+      activePaymentMethod,
       cartItems,
       cartCount,
-      cartSubtotalUsd,
+      cartSubtotal,
       isCartStockValid,
+      isCartPriceValid,
       isCartOpen,
       addToCart,
       updateCartQuantity,
@@ -339,9 +490,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       removeFromWishlist,
       moveWishlistToCart,
       orders,
-      submitDemoOrder,
-      findOrderByReference,
-      updateDemoOrderStatus,
+      ordersLoading,
+      refreshCustomerOrders,
+      submitOrder,
+      findOrderTracking,
+      updateOrderStatus,
       profile,
       saveProfile,
     ]

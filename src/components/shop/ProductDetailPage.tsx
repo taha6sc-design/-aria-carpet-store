@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
   Heart,
+  ImageOff,
   Info,
   Minus,
   Plus,
@@ -14,9 +15,21 @@ import {
 import { useStore } from '../../context/StoreContext';
 import { useLocale } from '../../i18n/LocaleContext';
 import { SHOP_TRANSLATIONS } from '../../i18n/shopTranslations';
-import { productsService } from '../../services/productsService';
-import type { Product } from '../../types/commerce';
-import { formatDemoPrice, formatNumber } from '../../utils/format';
+import {
+  formatNumber,
+  formatProductPrice,
+  getLocalizedText,
+  hasValidPriceForLocale,
+} from '../../utils/format';
+import {
+  localizeDensity,
+  localizeDimensionsLabel,
+  localizeDiscountLabel,
+  localizeImageAlt,
+  localizePattern,
+  localizeReedCount,
+  tr,
+} from '../../utils/localization';
 import { navigateTo } from '../../utils/router';
 import { Container } from '../ui/Container';
 import { ProductCard } from './ProductCard';
@@ -28,10 +41,17 @@ interface ProductDetailPageProps {
 export function ProductDetailPage({ slug }: ProductDetailPageProps) {
   const { locale, dir } = useLocale();
   const st = SHOP_TRANSLATIONS[locale];
-  const { addToCart, isWishlisted, toggleWishlist, openCart } = useStore();
+  const {
+    catalogProducts,
+    catalogCategories,
+    catalogLoading,
+    activePaymentMethod,
+    addToCart,
+    isWishlisted,
+    toggleWishlist,
+    openCart,
+  } = useStore();
 
-  const [product, setProduct] = useState<Product | null | undefined>(undefined);
-  const [related, setRelated] = useState<Product[]>([]);
   const [activeImageIndex, setActiveImageIndex] = useState(0);
   const [quantity, setQuantity] = useState(1);
   const [zoomOpen, setZoomOpen] = useState(false);
@@ -39,25 +59,35 @@ export function ProductDetailPage({ slug }: ProductDetailPageProps) {
 
   const BackIcon = dir === 'rtl' ? ArrowRight : ArrowLeft;
 
+  const product = useMemo(
+    () => catalogProducts.find((p) => p.slug === slug) ?? null,
+    [catalogProducts, slug]
+  );
+
+  const categoryName = useMemo(() => {
+    if (!product) return '';
+    const main = catalogCategories.find((c) => c.id === product.categoryId);
+    const sub = product.subcategoryId
+      ? catalogCategories.find((c) => c.id === product.subcategoryId)
+      : undefined;
+    const parts = [
+      main ? getLocalizedText(main.name, locale) : '',
+      sub ? getLocalizedText(sub.name, locale) : '',
+    ].filter(Boolean);
+    return parts.join(' / ');
+  }, [product, catalogCategories, locale]);
+
+  const related = useMemo(() => {
+    if (!product) return [];
+    return catalogProducts
+      .filter((p) => p.id !== product.id && p.categoryId === product.categoryId)
+      .slice(0, 4);
+  }, [product, catalogProducts]);
+
   useEffect(() => {
-    let active = true;
-    setProduct(undefined);
     setActiveImageIndex(0);
     setQuantity(1);
     setFeedback(null);
-
-    void productsService.getBySlug(slug).then(async (found) => {
-      if (!active) return;
-      setProduct(found);
-      if (found) {
-        const rel = await productsService.getRelated(found, 4);
-        if (active) setRelated(rel);
-      }
-    });
-
-    return () => {
-      active = false;
-    };
   }, [slug]);
 
   useEffect(() => {
@@ -69,7 +99,7 @@ export function ProductDetailPage({ slug }: ProductDetailPageProps) {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [zoomOpen]);
 
-  if (product === undefined) {
+  if (catalogLoading) {
     return (
       <section className="min-h-[60vh] bg-[#F6F5F1] py-20 text-[#141413]">
         <Container>
@@ -79,7 +109,7 @@ export function ProductDetailPage({ slug }: ProductDetailPageProps) {
     );
   }
 
-  if (product === null) {
+  if (!product) {
     return (
       <section className="min-h-[60vh] border-t border-[#E0DCD3] bg-[#F6F5F1] py-20 text-[#141413]">
         <Container className="text-center">
@@ -97,17 +127,66 @@ export function ProductDetailPage({ slug }: ProductDetailPageProps) {
     );
   }
 
-  const activeImage = product.images[activeImageIndex] ?? product.images[0];
+  const gallery =
+    product.images.length > 0
+      ? product.images
+      : product.mainImageUrl
+        ? [
+            {
+              id: 'primary',
+              url: product.mainImageUrl,
+              storagePath: '',
+              alt: getLocalizedText(product.name, locale, product.sku),
+              sortOrder: 0,
+              isPrimary: true,
+            },
+          ]
+        : [];
+
+  const activeImage = gallery[activeImageIndex] ?? gallery[0];
+  const title = getLocalizedText(product.name, locale, product.sku);
+  const description = getLocalizedText(product.description, locale);
+  const materialText = getLocalizedText(product.material, locale);
+  const colorText = getLocalizedText(product.color, locale);
+  const dimensionsText = localizeDimensionsLabel(
+    product.dimensionsLabel,
+    locale,
+    product.widthCm,
+    product.lengthCm
+  );
+  const patternText = localizePattern(product.pattern, locale);
+  const reedCountText = localizeReedCount(product.reedCount, locale);
+  const densityText = localizeDensity(product.density, locale);
   const wishlisted = isWishlisted(product.id);
   const outOfStock = product.availability === 'out_of_stock' || product.stockQuantity <= 0;
+  const priceValid = hasValidPriceForLocale(product, locale);
+  const cannotOrder = !product.isActive || outOfStock || !priceValid;
+
+  const badgeText =
+    product.badge === 'discount'
+      ? localizeDiscountLabel(product.discountLabel, locale)
+      : product.badge === 'featured'
+        ? tr(locale, 'محصول ویژه', 'Featured', 'منتج مميز')
+        : '';
 
   const handleAddToCart = () => {
+    if (cannotOrder) return;
     const res = addToCart(product.id, quantity);
     if (res.ok) {
       setFeedback({ type: 'ok', text: st.product.addedToCartMessage });
       openCart();
     } else if (res.reason === 'max_stock') {
       setFeedback({ type: 'warn', text: st.product.maxStockMessage });
+    } else if (res.reason === 'price_unset') {
+      setFeedback({
+        type: 'warn',
+        text: tr(
+          locale,
+          'قیمت تومانی این فرش هنوز ثبت نشده است.',
+          'The USD price for this carpet is not yet set.',
+          'لم يُحدد السعر بالدولار لهذه السجادة بعد.'
+        ),
+      });
     }
   };
 
@@ -132,27 +211,41 @@ export function ProductDetailPage({ slug }: ProductDetailPageProps) {
           {/* Gallery */}
           <div className="lg:col-span-6">
             <div className="relative aspect-[3/4] w-full overflow-hidden border border-[#D9D5CC] bg-[#ECE9E2]">
-              <button
-                type="button"
-                onClick={() => setZoomOpen(true)}
-                aria-label={st.product.zoomHint}
-                className="group relative block h-full w-full cursor-zoom-in"
-              >
-                <img
-                  src={activeImage.url}
-                  alt={activeImage.alt[locale]}
-                  className="h-full w-full object-cover transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-[1.04]"
-                />
-                <span className="absolute end-3 bottom-3 inline-flex items-center gap-1.5 bg-[#080808]/80 px-3 py-1.5 text-[11px] text-[#F5F3EE]">
-                  <ZoomIn className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
-                  <span>{st.product.zoomHint}</span>
-                </span>
-              </button>
+              {activeImage ? (
+                <button
+                  type="button"
+                  onClick={() => setZoomOpen(true)}
+                  aria-label={st.product.zoomHint}
+                  className="group relative block h-full w-full cursor-zoom-in"
+                >
+                  <img
+                    src={activeImage.url}
+                    alt={localizeImageAlt(activeImage.alt, title, locale)}
+                    className="h-full w-full object-cover transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-[1.04]"
+                  />
+                  <span className="absolute end-3 bottom-3 inline-flex items-center gap-1.5 bg-[#080808]/80 px-3 py-1.5 text-[11px] text-[#F5F3EE]">
+                    <ZoomIn className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
+                    <span>{st.product.zoomHint}</span>
+                  </span>
+                </button>
+              ) : (
+                <div className="flex h-full w-full flex-col items-center justify-center gap-2 text-[#8A8377]">
+                  <ImageOff className="h-10 w-10" strokeWidth={1.4} />
+                  <span className="text-[13px]">
+                    {tr(
+                      locale,
+                      'تصویری برای این فرش ثبت نشده است',
+                      'No image available',
+                      'لا توجد صورة متاحة لهذه السجادة'
+                    )}
+                  </span>
+                </div>
+              )}
             </div>
 
-            {product.images.length > 1 && (
+            {gallery.length > 1 && (
               <div className="mt-4 grid grid-cols-4 gap-3">
-                {product.images.map((img, idx) => (
+                {gallery.map((img, idx) => (
                   <button
                     key={img.id}
                     type="button"
@@ -166,7 +259,7 @@ export function ProductDetailPage({ slug }: ProductDetailPageProps) {
                   >
                     <img
                       src={img.url}
-                      alt={img.alt[locale]}
+                      alt={localizeImageAlt(img.alt, title, locale)}
                       className="h-full w-full object-cover"
                     />
                   </button>
@@ -177,16 +270,36 @@ export function ProductDetailPage({ slug }: ProductDetailPageProps) {
 
           {/* Info & Actions */}
           <div className="lg:col-span-6">
-            <p className="text-[12px] font-medium text-[#7B6343]">{product.shortLabel[locale]}</p>
+            <div className="flex flex-wrap items-center gap-2">
+              {categoryName && (
+                <p className="text-[12px] font-medium text-[#7B6343]">{categoryName}</p>
+              )}
+              {badgeText && (
+                <span
+                  className={`border px-2.5 py-0.5 text-[11px] font-medium ${
+                    product.badge === 'discount'
+                      ? 'border-[#8D4B46] bg-[#8D4B46] text-[#FFFFFF]'
+                      : 'border-[#141413] bg-[#141413] text-[#FAF9F6]'
+                  }`}
+                >
+                  {badgeText}
+                </span>
+              )}
+            </div>
+
             <h1 className="font-display mt-2 text-[clamp(2rem,3.4vw,2.9rem)] leading-[1.2] text-[#141413]">
-              {product.name[locale]}
+              {title}
             </h1>
 
             <div className="mt-4 flex flex-wrap items-center gap-4 border-b border-[#D6D1C6] pb-6">
               <div>
                 <p className="text-[11px] text-[#6B655B]">{st.shop.demoPriceLabel}</p>
-                <p className="tabular-nums text-[26px] font-semibold text-[#141413]">
-                  {formatDemoPrice(product.priceUsd, locale)}
+                <p
+                  className={`tabular-nums text-[26px] font-semibold ${
+                    priceValid ? 'text-[#141413]' : 'text-[#8D4B46]'
+                  }`}
+                >
+                  {formatProductPrice(product, locale)}
                 </p>
               </div>
               <span className="border border-[#9C815D] bg-[#EFECE5] px-3 py-1 text-[12px] font-medium text-[#5A472D]">
@@ -194,19 +307,27 @@ export function ProductDetailPage({ slug }: ProductDetailPageProps) {
               </span>
             </div>
 
-            <p className="mt-6 text-[15px] leading-[1.9] text-[#4A463F]">
-              {product.description[locale]}
-            </p>
+            {description && (
+              <p className="mt-6 whitespace-pre-line text-[15px] leading-[1.9] text-[#4A463F]">
+                {description}
+              </p>
+            )}
 
-            {/* Demo disclaimer */}
+            {/* Locale-specific purchase notice */}
             <div className="mt-6 flex items-start gap-2.5 border border-[#D4C7B2] bg-[#EFECE5] px-4 py-3 text-[12px] leading-[1.7] text-[#3F392F]">
               <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#7B6343]" strokeWidth={1.6} aria-hidden="true" />
-              <p>{st.product.demoNotice}</p>
+              <p>
+                {activePaymentMethod === 'zarinpal'
+                  ? 'قیمت این محصول به تومان است و ثبت سفارش در نسخه فارسی از طریق درگاه بانکی زرین‌پال (پس از فعال‌سازی مرچنت سرور) انجام می‌شود.'
+                  : locale === 'ar'
+                    ? 'السعر معروض بالدولار الأمريكي (USD). عند إرسال الطلب ستتلقى رمز تتبع لمتابعة طلبك مباشرة مع متجرنا دون دفع إلكتروني.'
+                    : 'Pricing is displayed in USD. Placing an order generates a tracking code so you can follow up directly with our store without online payment.'}
+              </p>
             </div>
 
             {/* Quantity & Action Buttons */}
             <div className="mt-7 space-y-4">
-              {!outOfStock ? (
+              {!cannotOrder ? (
                 <div className="flex flex-wrap items-center gap-4">
                   <div className="flex items-center border border-[#D6D1C6] bg-[#FAF9F6]">
                     <button
@@ -243,7 +364,13 @@ export function ProductDetailPage({ slug }: ProductDetailPageProps) {
                 </div>
               ) : (
                 <p className="border border-[#D8B9B6] bg-[#FAF4F3] px-4 py-3 text-[13px] text-[#7A3530]">
-                  {st.product.outOfStockLabel}
+                  {!priceValid
+                    ? locale === 'fa'
+                      ? 'قیمت تومانی این فرش هنوز ثبت نشده است. لطفاً برای استعلام قیمت اقدام کنید.'
+                      : locale === 'ar'
+                        ? 'السعر بالدولار غير محدد حالياً. يُرجى طلب عرض سعر.'
+                        : 'USD price is currently unavailable for this carpet. Please request a quote.'
+                    : st.product.outOfStockLabel}
                 </p>
               )}
 
@@ -301,28 +428,58 @@ export function ProductDetailPage({ slug }: ProductDetailPageProps) {
                     {product.sku}
                   </dd>
                 </div>
-                <div className="flex justify-between gap-4 py-3">
-                  <dt className="text-[#6B655B]">{st.product.originLabel}</dt>
-                  <dd className="text-[#141413]">{product.origin[locale]}</dd>
-                </div>
-                <div className="flex justify-between gap-4 py-3">
-                  <dt className="text-[#6B655B]">{st.product.dimensionsLabel}</dt>
-                  <dd dir="ltr" className="tabular-nums text-[#141413]">
-                    {product.dimensionsLabel}
-                  </dd>
-                </div>
-                <div className="flex justify-between gap-4 py-3">
-                  <dt className="text-[#6B655B]">{st.product.materialLabel}</dt>
-                  <dd className="text-[#141413]">{product.material[locale]}</dd>
-                </div>
-                <div className="flex justify-between gap-4 py-3">
-                  <dt className="text-[#6B655B]">{st.product.colorLabel}</dt>
-                  <dd className="text-[#141413]">{product.color[locale]}</dd>
-                </div>
-                <div className="flex justify-between gap-4 py-3">
-                  <dt className="text-[#6B655B]">{st.product.weavingLabel}</dt>
-                  <dd className="text-[#141413]">{product.weavingTechnique[locale]}</dd>
-                </div>
+                {categoryName && (
+                  <div className="flex justify-between gap-4 py-3">
+                    <dt className="text-[#6B655B]">
+                      {locale === 'fa' ? 'دسته‌بندی' : locale === 'ar' ? 'الفئة' : 'Category'}
+                    </dt>
+                    <dd className="text-[#141413]">{categoryName}</dd>
+                  </div>
+                )}
+                {dimensionsText && (
+                  <div className="flex justify-between gap-4 py-3">
+                    <dt className="text-[#6B655B]">{st.product.dimensionsLabel}</dt>
+                    <dd dir={locale === 'en' ? 'ltr' : 'rtl'} className="tabular-nums text-[#141413]">
+                      {dimensionsText}
+                    </dd>
+                  </div>
+                )}
+                {materialText && (
+                  <div className="flex justify-between gap-4 py-3">
+                    <dt className="text-[#6B655B]">{st.product.materialLabel}</dt>
+                    <dd className="text-[#141413]">{materialText}</dd>
+                  </div>
+                )}
+                {colorText && (
+                  <div className="flex justify-between gap-4 py-3">
+                    <dt className="text-[#6B655B]">{st.product.colorLabel}</dt>
+                    <dd className="text-[#141413]">{colorText}</dd>
+                  </div>
+                )}
+                {patternText && (
+                  <div className="flex justify-between gap-4 py-3">
+                    <dt className="text-[#6B655B]">
+                      {tr(locale, 'طرح و نقشه', 'Pattern', 'التصميم / النقشة')}
+                    </dt>
+                    <dd className="text-[#141413]">{patternText}</dd>
+                  </div>
+                )}
+                {reedCountText && (
+                  <div className="flex justify-between gap-4 py-3">
+                    <dt className="text-[#6B655B]">
+                      {tr(locale, 'شانه', 'Reed count', 'عدد المشط')}
+                    </dt>
+                    <dd className="text-[#141413]">{reedCountText}</dd>
+                  </div>
+                )}
+                {densityText && (
+                  <div className="flex justify-between gap-4 py-3">
+                    <dt className="text-[#6B655B]">
+                      {tr(locale, 'تراکم', 'Density', 'الكثافة')}
+                    </dt>
+                    <dd className="text-[#141413]">{densityText}</dd>
+                  </div>
+                )}
                 <div className="flex justify-between gap-4 py-3">
                   <dt className="text-[#6B655B]">{st.product.availabilityLabel}</dt>
                   <dd className="text-[#141413]">{st.shop.availability[product.availability]}</dd>
@@ -352,11 +509,11 @@ export function ProductDetailPage({ slug }: ProductDetailPageProps) {
       </Container>
 
       {/* Zoom Lightbox */}
-      {zoomOpen && (
+      {zoomOpen && activeImage && (
         <div
           role="dialog"
           aria-modal="true"
-          aria-label={product.name[locale]}
+          aria-label={title}
           onClick={() => setZoomOpen(false)}
           className="fixed inset-0 z-[60] flex items-center justify-center bg-black/90 p-4"
         >
@@ -370,7 +527,7 @@ export function ProductDetailPage({ slug }: ProductDetailPageProps) {
           </button>
           <img
             src={activeImage.url}
-            alt={activeImage.alt[locale]}
+            alt={localizeImageAlt(activeImage.alt, title, locale)}
             onClick={(e) => e.stopPropagation()}
             className="max-h-[90vh] max-w-[92vw] object-contain"
           />

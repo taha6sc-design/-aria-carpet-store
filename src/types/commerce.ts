@@ -2,83 +2,101 @@ import type { Locale } from '../i18n/types';
 
 export type LocalizedText = Record<Locale, string>;
 
+export type CurrencyCode = 'IRT' | 'USD';
+
+export type PaymentMethod = 'zarinpal' | 'offline_contact';
+
+export type PaymentStatus = 'unpaid' | 'paid' | 'failed' | 'not_required';
+
 export type AvailabilityStatus = 'in_stock' | 'low_stock' | 'made_to_order' | 'out_of_stock';
+
+export type ProductBadge = 'none' | 'featured' | 'discount';
 
 export type OrderStatus =
   | 'pending_confirmation'
+  | 'pending_review'
   | 'under_review'
   | 'confirmed'
   | 'preparing'
   | 'shipped'
   | 'delivered'
-  | 'cancelled';
-
-export type CarpetStyleKey =
-  | 'tabriz'
-  | 'kashan'
-  | 'isfahan'
-  | 'nain'
-  | 'qom'
-  | 'mashhad'
-  | 'kerman'
-  | 'qashqai'
-  | 'traditional'
-  | 'contemporary';
+  | 'cancelled'
+  | 'returned';
 
 export type DimensionCategory = 'small' | 'medium' | 'large' | 'oversize';
 
-export type MaterialCategory = 'wool' | 'silk' | 'wool_silk';
+export type MaterialCategory = 'wool' | 'silk' | 'wool_silk' | 'acrylic' | 'polyester' | 'mixed';
 
-// Database table: categories
+// Firestore collection: categories
 export interface Category {
   id: string;
   slug: string;
+  parentId: string; // '' for top-level main category, or parent category ID for subcategory
   name: LocalizedText;
   description: LocalizedText;
   sortOrder: number;
-  imageUrl?: string;
+  isActive: boolean;
+  imageUrl: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
-// Database table: product_images
+// Embedded inside Product.images (stored permanently in Firebase Storage)
 export interface ProductImage {
   id: string;
-  productId: string;
   url: string;
-  alt: LocalizedText;
+  storagePath: string;
+  alt: string;
   sortOrder: number;
   isPrimary: boolean;
 }
 
-// Database table: products
+// Firestore collection: products (real catalog items, independent Toman & USD pricing)
 export interface Product {
   id: string;
   sku: string;
   slug: string;
-  categoryId: string;
-  style: CarpetStyleKey;
+  categoryId: string; // main category ID
+  subcategoryId: string; // optional subcategory ID ('' if none)
   name: LocalizedText;
-  shortLabel: LocalizedText;
   description: LocalizedText;
   mainImageUrl: string;
   images: ProductImage[];
+  material: LocalizedText;
+  materialCategory: MaterialCategory;
+  color: LocalizedText;
+  pattern: string;
+  reedCount: string; // شانه
+  density: string; // تراکم
   dimensionsLabel: string;
   widthCm: number;
   lengthCm: number;
   dimensionCategory: DimensionCategory;
-  material: LocalizedText;
-  materialCategory: MaterialCategory;
-  color: LocalizedText;
-  weavingTechnique: LocalizedText;
-  origin: LocalizedText;
-  priceUsd: number;
-  availability: AvailabilityStatus;
+  priceToman: number; // independent integer Toman price for `fa` (0 = unset)
+  priceUsd: number; // independent USD price for `en` & `ar` (0 = unset)
   stockQuantity: number;
+  availability: AvailabilityStatus;
+  isActive: boolean;
   featured: boolean;
-  isDemo: true;
+  badge: ProductBadge;
+  discountLabel: string;
+  isDemo: boolean;
   createdAt: string;
+  updatedAt: string;
 }
 
-// Database table: profiles
+// Firestore document: settings/storeContact (real contact info configured by admin — never fake)
+export interface StoreContactSettings {
+  phone: string;
+  whatsapp: string;
+  telegram: string;
+  email: string;
+  instagram: string;
+  workingHours: LocalizedText;
+  updatedAt: string;
+}
+
+// Firestore collection: profiles/{uid}
 export interface Profile {
   id: string;
   firstName: string;
@@ -87,19 +105,20 @@ export interface Profile {
   email: string;
   country: string;
   city: string;
+  postalCode: string;
   address: string;
   role: 'customer' | 'admin';
   updatedAt: string;
 }
 
-// Client-side cart item (persisted via cartService)
+// Client-side cart item (re-validated against active products & currency)
 export interface CartItem {
   productId: string;
   quantity: number;
   addedAt: string;
 }
 
-// Database table: order_items
+// Snapshot stored inside Order.items so historical sales remain intact after product edit/delete
 export interface OrderItem {
   id: string;
   orderId: string;
@@ -109,15 +128,20 @@ export interface OrderItem {
   productSlug: string;
   imageUrl: string;
   dimensionsLabel: string;
+  unitPrice: number; // locked in Order.currency at order creation time
+  unitPriceToman: number;
   unitPriceUsd: number;
   quantity: number;
+  lineTotal: number;
+  lineTotalToman: number;
   lineTotalUsd: number;
 }
 
-// Database table: orders
+// Order record (independent currency, locale, paymentMethod, paymentStatus, and orderStatus)
 export interface Order {
   id: string;
-  referenceNumber: string;
+  trackingCode: string; // random unguessable code (separate from internal id)
+  referenceNumber: string; // alias synced with trackingCode for UI compatibility
   customerId: string | null;
   customerFirstName: string;
   customerLastName: string;
@@ -125,20 +149,55 @@ export interface Order {
   email: string;
   country: string;
   city: string;
+  postalCode: string;
   deliveryAddress: string;
   additionalNotes: string;
   items: OrderItem[];
-  subtotalUsd: number;
-  shippingNote: LocalizedText;
-  totalUsd: number;
-  status: OrderStatus;
-  isDemo: true;
   locale: Locale;
+  currency: CurrencyCode;
+  paymentMethod: PaymentMethod;
+  paymentStatus: PaymentStatus;
+  subtotal: number;
+  shippingCost: number;
+  discountAmount: number;
+  finalAmount: number;
+  // Backward-compatible display fields locked at creation time (never auto-converted)
+  subtotalToman: number;
+  totalToman: number;
+  subtotalUsd: number;
+  totalUsd: number;
+  shippingNote: LocalizedText;
+  status: OrderStatus;
+  transactionRef: string;
+  paymentAuthority?: string;
+  adminNotes: string;
+  isDemo: boolean;
   createdAt: string;
   updatedAt: string;
 }
 
-// Database table: wishlist_items
+// PII-free public tracking projection stored at /orderTracking/{trackingCode}
+export interface OrderTrackingItem {
+  sku: string;
+  productName: LocalizedText;
+  quantity: number;
+  lineTotal: number;
+}
+
+export interface OrderTracking {
+  orderId: string;
+  trackingCode: string;
+  locale: Locale;
+  currency: CurrencyCode;
+  paymentMethod: PaymentMethod;
+  paymentStatus: PaymentStatus;
+  status: OrderStatus;
+  finalAmount: number;
+  itemsSummary: OrderTrackingItem[];
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface WishlistItem {
   id: string;
   productId: string;
@@ -146,7 +205,6 @@ export interface WishlistItem {
   createdAt: string;
 }
 
-// Database table: inquiries (maps to live Firestore collection quoteRequests)
 export interface Inquiry {
   id: string;
   inquiryCode: string;
@@ -171,9 +229,9 @@ export type ProductSortKey = 'featured' | 'newest' | 'price_asc' | 'price_desc' 
 export interface ProductQueryFilters {
   search?: string;
   categoryId?: string;
+  subcategoryId?: string;
   dimensionCategory?: DimensionCategory | 'all';
   materialCategory?: MaterialCategory | 'all';
-  priceRange?: 'all' | 'under_3000' | '3000_7000' | 'over_7000';
   featuredOnly?: boolean;
   sort?: ProductSortKey;
 }
@@ -185,7 +243,7 @@ export type AppRoute =
   | { page: 'cart' }
   | { page: 'checkout' }
   | { page: 'orders' }
-  | { page: 'track'; ref?: string }
+  | { page: 'track'; ref?: string; payment?: string }
   | { page: 'account' }
   | { page: 'wishlist' }
   | { page: 'about' }

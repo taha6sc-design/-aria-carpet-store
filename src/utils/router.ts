@@ -28,7 +28,11 @@ export function parseHashRoute(hash: string): AppRoute {
     const queryIndex = cleaned.indexOf('?');
     if (queryIndex !== -1) {
       const params = new URLSearchParams(cleaned.slice(queryIndex + 1));
-      return { page: 'track', ref: params.get('ref') ?? undefined };
+      return {
+        page: 'track',
+        ref: params.get('ref') ?? undefined,
+        payment: params.get('payment') ?? undefined,
+      };
     }
     return { page: 'track' };
   }
@@ -61,8 +65,13 @@ export function buildHash(route: AppRoute): string {
       return '#/checkout';
     case 'orders':
       return '#/orders';
-    case 'track':
-      return route.ref ? `#/track?ref=${encodeURIComponent(route.ref)}` : '#/track';
+    case 'track': {
+      const params = new URLSearchParams();
+      if (route.ref) params.set('ref', route.ref);
+      if (route.payment) params.set('payment', route.payment);
+      const qs = params.toString();
+      return qs ? `#/track?${qs}` : '#/track';
+    }
     case 'account':
       return '#/account';
     case 'wishlist':
