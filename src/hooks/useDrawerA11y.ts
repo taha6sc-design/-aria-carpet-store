@@ -27,6 +27,15 @@ export function useDrawerA11y({
   initialFocusRef,
 }: UseDrawerA11yOptions) {
   const triggerRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  const containerRefRef = useRef(containerRef);
+  const initialFocusRefRef = useRef(initialFocusRef);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+    containerRefRef.current = containerRef;
+    initialFocusRefRef.current = initialFocusRef;
+  }, [onClose, containerRef, initialFocusRef]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -40,24 +49,33 @@ export function useDrawerA11y({
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
 
-    // Focus close control (or first focusable element) after opening frame.
+    // Focus close control (or first focusable element) after opening frame,
+    // unless the user has already focused a control inside the drawer.
     const focusTimer = window.setTimeout(() => {
-      if (initialFocusRef?.current) {
-        initialFocusRef.current.focus();
+      const container = containerRefRef.current.current;
+      const active = document.activeElement;
+      if (container && active instanceof HTMLElement && container.contains(active)) {
         return;
       }
-      const container = containerRef.current;
-      if (!container) {
+
+      const initialTarget = initialFocusRefRef.current?.current;
+      if (initialTarget && initialTarget.isConnected) {
+        initialTarget.focus({ preventScroll: true });
+        return;
+      }
+      if (!container || !container.isConnected) {
         return;
       }
       const firstFocusable = container.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
-      firstFocusable?.focus();
+      if (firstFocusable && firstFocusable.isConnected) {
+        firstFocusable.focus({ preventScroll: true });
+      }
     }, 20);
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
-        onClose();
+        onCloseRef.current();
         return;
       }
 
@@ -65,7 +83,7 @@ export function useDrawerA11y({
         return;
       }
 
-      const container = containerRef.current;
+      const container = containerRefRef.current.current;
       if (!container) {
         return;
       }
@@ -84,7 +102,7 @@ export function useDrawerA11y({
       const active = document.activeElement as HTMLElement | null;
 
       if (event.shiftKey) {
-        if (!active || active === first || !container.contains(active)) {
+        if (!active || active === first || active === container || !container.contains(active)) {
           event.preventDefault();
           last.focus();
         }
@@ -107,5 +125,5 @@ export function useDrawerA11y({
         trigger.focus();
       }
     };
-  }, [containerRef, initialFocusRef, isOpen, onClose]);
+  }, [isOpen]);
 }

@@ -96,6 +96,129 @@ export interface StoreContactSettings {
   updatedAt: string;
 }
 
+// ---------------------------------------------------------------------------
+// Homepage CMS (Firestore document: settings/homepageContent)
+// ---------------------------------------------------------------------------
+
+export type HomepageHeroStatus = 'active' | 'scheduled' | 'inactive';
+
+export type HomepageFrameTone =
+  | 'obsidian'
+  | 'charcoal'
+  | 'travertine'
+  | 'linen'
+  | 'sand'
+  | 'umber';
+
+export type HomepageCriteriaIcon =
+  | 'shield'
+  | 'layers'
+  | 'sparkles'
+  | 'compass'
+  | 'award'
+  | 'gem'
+  | 'package'
+  | 'globe';
+
+export type HomepageCriteriaVariant = 'default' | 'spotlight' | 'bordered';
+
+export interface HomepageHeroStandard {
+  id: string;
+  title: LocalizedText;
+  description: LocalizedText;
+}
+
+export interface HomepageHeroContent {
+  kicker: LocalizedText;
+  heading: LocalizedText;
+  body: LocalizedText;
+  imageUrl: string;
+  imageStoragePath: string;
+  imageAlt: LocalizedText;
+  videoUrl: string;
+  caption: LocalizedText;
+  ctaLabel: LocalizedText;
+  ctaUrl: string;
+  secondaryCtaLabel: LocalizedText;
+  secondaryCtaUrl: string;
+  status: HomepageHeroStatus;
+  publishAt: string;
+  expireAt: string;
+  standards: HomepageHeroStandard[];
+}
+
+export interface HomepageFeaturedContent {
+  enabled: boolean;
+  kicker: LocalizedText;
+  title: LocalizedText;
+  subtitle: LocalizedText;
+  ctaLabel: LocalizedText;
+  emptyMessage: LocalizedText;
+  productIds: string[];
+}
+
+export interface HomepageBranchItem {
+  id: string;
+  title: LocalizedText;
+  tag: LocalizedText;
+  categoryKey: string;
+  description: LocalizedText;
+  imageUrl: string;
+  imageStoragePath: string;
+  imageAlt: LocalizedText;
+  tone: HomepageFrameTone;
+  ctaLabel: LocalizedText;
+  targetUrl: string;
+  plannedFields: LocalizedText[];
+  sortOrder: number;
+  enabled: boolean;
+}
+
+export interface HomepageBranchesSection {
+  enabled: boolean;
+  kicker: LocalizedText;
+  title: LocalizedText;
+  subtitle: LocalizedText;
+  allFilterLabel: LocalizedText;
+  emptyMessage: LocalizedText;
+  drawerStatusLabel: LocalizedText;
+  drawerSpecsHeading: LocalizedText;
+  drawerNote: LocalizedText;
+  items: HomepageBranchItem[];
+}
+
+export interface HomepageCriteriaCard {
+  id: string;
+  title: LocalizedText;
+  summary: LocalizedText;
+  body: LocalizedText;
+  details: LocalizedText[];
+  imageUrl: string;
+  imageStoragePath: string;
+  imageAlt: LocalizedText;
+  icon: HomepageCriteriaIcon;
+  tone: HomepageFrameTone;
+  variant: HomepageCriteriaVariant;
+  sortOrder: number;
+  enabled: boolean;
+}
+
+export interface HomepageCriteriaSection {
+  enabled: boolean;
+  kicker: LocalizedText;
+  heading: LocalizedText;
+  intro: LocalizedText;
+  items: HomepageCriteriaCard[];
+}
+
+export interface HomepageContent {
+  hero: HomepageHeroContent;
+  featured: HomepageFeaturedContent;
+  branches: HomepageBranchesSection;
+  criteria: HomepageCriteriaSection;
+  updatedAt: string;
+}
+
 // Firestore collection: profiles/{uid}
 export interface Profile {
   id: string;

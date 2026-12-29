@@ -45,6 +45,16 @@ service firebase.storage {
       allow delete: if isAdmin();
     }
 
+    // Homepage CMS images (hero banner, carpet branches, permanence criteria): publicly viewable, admin-only upload/delete.
+    match /homepage/{section}/{fileName} {
+      allow read: if true;
+      allow create, update: if isAdmin()
+        && section in ['hero', 'branches', 'criteria']
+        && fileName.matches('^[A-Za-z0-9_.-]{4,140}$')
+        && isValidProductImageUpload();
+      allow delete: if isAdmin();
+    }
+
     // Default deny everything else
     match /{allPaths=**} {
       allow read, write: if false;

@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   AlertCircle,
   ArrowDown,
@@ -11,10 +11,13 @@ import {
   Layers,
   Loader2,
   Plus,
+  RefreshCw,
   Trash2,
   X,
 } from 'lucide-react';
+import { useDrawerA11y } from '../../hooks/useDrawerA11y';
 import { useLocale } from '../../i18n/LocaleContext';
+import { formatAdminFirestoreError } from '../../lib/firebase';
 import { categoriesService } from '../../services/categoriesService';
 import type { Category, Product } from '../../types/commerce';
 import { formatNumber } from '../../utils/format';
@@ -63,6 +66,34 @@ export function AdminCategoriesTab({
   const [formError, setFormError] = useState<string | null>(null);
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Category | null>(null);
+
+  const formDialogRef = useRef<HTMLFormElement | null>(null);
+  const deleteDialogRef = useRef<HTMLDivElement | null>(null);
+  const deleteCancelBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  const handleCloseForm = useCallback(() => {
+    if (saving) return;
+    setFormOpen(false);
+  }, [saving]);
+
+  const handleCloseDelete = useCallback(() => {
+    if (busyId) return;
+    setDeleteTarget(null);
+  }, [busyId]);
+
+  useDrawerA11y({
+    isOpen: formOpen,
+    onClose: handleCloseForm,
+    containerRef: formDialogRef,
+    initialFocusRef: formDialogRef,
+  });
+
+  useDrawerA11y({
+    isOpen: Boolean(deleteTarget),
+    onClose: handleCloseDelete,
+    containerRef: deleteDialogRef,
+    initialFocusRef: deleteCancelBtnRef,
+  });
 
   const mainCategories = useMemo(
     () =>
@@ -168,14 +199,18 @@ export function AdminCategoriesTab({
               'جميع الفئات القياسية مُنشأة مسبقاً.'
             )
       );
-    } catch {
+    } catch (err) {
       showToast(
         'err',
-        tr(
+        formatAdminFirestoreError(
+          err,
           locale,
-          'خطا در ایجاد دسته‌بندی‌های پیش‌فرض. دسترسی مدیر و انتشار firestore.rules را بررسی کنید.',
-          'Failed to initialize standard categories.',
-          'تعذر إنشاء الفئات القياسية. يرجى التحقق من صلاحيات المدير ونشر firestore.rules.'
+          tr(
+            locale,
+            'خطا در ایجاد دسته‌بندی‌های پیش‌فرض. دسترسی مدیر و قوانین پایگاه داده را بررسی کنید.',
+            'Failed to initialize standard categories.',
+            'تعذر إنشاء الفئات القياسية. يرجى التحقق من صلاحيات المدير وقواعد قاعدة البيانات.'
+          )
         )
       );
     } finally {
@@ -275,11 +310,15 @@ export function AdminCategoriesTab({
         );
       } else {
         setFormError(
-          tr(
+          formatAdminFirestoreError(
+            err,
             locale,
-            'خطا در ذخیره دسته‌بندی در Firestore.',
-            'Failed to save category.',
-            'تعذر حفظ الفئة في Firestore.'
+            tr(
+              locale,
+              'خطا در ذخیره دسته‌بندی در Firestore.',
+              'Failed to save category.',
+              'تعذر حفظ الفئة في Firestore.'
+            )
           )
         );
       }
@@ -299,10 +338,14 @@ export function AdminCategoriesTab({
           ? tr(locale, 'دسته‌بندی فعال شد.', 'Category activated.', 'تم تفعيل الفئة.')
           : tr(locale, 'دسته‌بندی غیرفعال شد.', 'Category deactivated.', 'تم إيقاف الفئة.')
       );
-    } catch {
+    } catch (err) {
       showToast(
         'err',
-        tr(locale, 'خطا در تغییر وضعیت.', 'Failed to update status.', 'تعذر تحديث الحالة.')
+        formatAdminFirestoreError(
+          err,
+          locale,
+          tr(locale, 'خطا در تغییر وضعیت.', 'Failed to update status.', 'تعذر تحديث الحالة.')
+        )
       );
     } finally {
       setBusyId(null);
@@ -324,14 +367,18 @@ export function AdminCategoriesTab({
         categoriesService.update(swap.id, { sortOrder: orderB }, swap, categories),
       ]);
       await Promise.all([onRefresh(), onCatalogChanged()]);
-    } catch {
+    } catch (err) {
       showToast(
         'err',
-        tr(
+        formatAdminFirestoreError(
+          err,
           locale,
-          'خطا در تغییر ترتیب دسته‌بندی‌ها.',
-          'Failed to reorder categories.',
-          'تعذر إعادة ترتيب الفئات.'
+          tr(
+            locale,
+            'خطا در تغییر ترتیب دسته‌بندی‌ها.',
+            'Failed to reorder categories.',
+            'تعذر إعادة ترتيب الفئات.'
+          )
         )
       );
     } finally {
@@ -375,10 +422,14 @@ export function AdminCategoriesTab({
       setDeleteTarget(null);
       await Promise.all([onRefresh(), onCatalogChanged()]);
       showToast('ok', tr(locale, 'دسته‌بندی حذف شد.', 'Category deleted.', 'تم حذف الفئة.'));
-    } catch {
+    } catch (err) {
       showToast(
         'err',
-        tr(locale, 'خطا در حذف دسته‌بندی.', 'Failed to delete category.', 'تعذر حذف الفئة.')
+        formatAdminFirestoreError(
+          err,
+          locale,
+          tr(locale, 'خطا در حذف دسته‌بندی.', 'Failed to delete category.', 'تعذر حذف الفئة.')
+        )
       );
     } finally {
       setBusyId(null);
@@ -452,13 +503,24 @@ export function AdminCategoriesTab({
         </div>
       )}
 
-      {error && (
+      {error && mainCategories.length > 0 && (
         <div
           role="alert"
-          className="flex items-start gap-2.5 border border-[#D8B9B6] bg-[#FAF4F3] px-4 py-3 text-[13px] text-[#7A3530]"
+          className="flex flex-wrap items-start justify-between gap-3 border border-[#D8B9B6] bg-[#FAF4F3] px-4 py-3 text-[13px] text-[#7A3530]"
         >
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>{error}</span>
+          <div className="flex items-start gap-2.5">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>{error}</span>
+          </div>
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => void onRefresh()}
+            className="inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 border border-[#7A3530] bg-[#FAF9F6] px-3 text-[12px] font-medium text-[#7A3530] hover:bg-[#7A3530] hover:text-[#FAF9F6] disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+            <span>{tr(locale, 'تلاش مجدد', 'Retry', 'إعادة المحاولة')}</span>
+          </button>
         </div>
       )}
 
@@ -468,6 +530,33 @@ export function AdminCategoriesTab({
           <span>
             {tr(locale, 'در حال بارگذاری دسته‌بندی‌ها...', 'Loading categories...', 'جارٍ تحميل الفئات...')}
           </span>
+        </div>
+      ) : error && mainCategories.length === 0 ? (
+        <div
+          role="alert"
+          className="border border-[#D8B9B6] bg-[#FAF4F3] px-6 py-14 text-center text-[#7A3530]"
+        >
+          <AlertCircle className="mx-auto h-7 w-7" strokeWidth={1.6} aria-hidden="true" />
+          <h3 className="mt-3 text-[18px] font-semibold">
+            {tr(
+              locale,
+              'خطا در بارگذاری دسته‌بندی‌ها',
+              'Failed to load categories',
+              'تعذر تحميل الفئات'
+            )}
+          </h3>
+          <p className="mx-auto mt-2 max-w-lg text-[13px] leading-[1.8] text-[#5C3A37]">
+            {error}
+          </p>
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => void onRefresh()}
+            className="mt-6 inline-flex min-h-[44px] cursor-pointer items-center gap-2 border border-[#7A3530] bg-[#FAF9F6] px-6 text-[13px] font-medium text-[#7A3530] transition-colors hover:bg-[#7A3530] hover:text-[#FAF9F6] disabled:opacity-50"
+          >
+            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+            <span>{tr(locale, 'تلاش مجدد', 'Try again', 'إعادة المحاولة')}</span>
+          </button>
         </div>
       ) : mainCategories.length === 0 ? (
         <div className="border border-[#D6D1C6] bg-[#FAF9F6] px-6 py-14 text-center">
@@ -704,13 +793,15 @@ export function AdminCategoriesTab({
         <div
           role="dialog"
           aria-modal="true"
-          onClick={() => setFormOpen(false)}
+          onClick={handleCloseForm}
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
         >
           <form
+            ref={formDialogRef}
+            tabIndex={-1}
             onSubmit={handleSave}
             onClick={(e) => e.stopPropagation()}
-            className="max-h-[90vh] w-full max-w-2xl overflow-y-auto border border-[#D6D1C6] bg-[#FAF9F6] p-6 text-[#141413]"
+            className="max-h-[90vh] w-full max-w-2xl overflow-y-auto border border-[#D6D1C6] bg-[#FAF9F6] p-6 text-[#141413] focus:outline-none"
           >
             <div className="flex items-start justify-between gap-3 border-b border-[#D6D1C6] pb-3">
               <div>
@@ -727,9 +818,10 @@ export function AdminCategoriesTab({
               </div>
               <button
                 type="button"
-                onClick={() => setFormOpen(false)}
+                disabled={saving}
+                onClick={handleCloseForm}
                 aria-label={tr(locale, 'بستن', 'Close', 'إغلاق')}
-                className="inline-flex h-9 w-9 cursor-pointer items-center justify-center border border-[#D6D1C6] bg-[#FFFFFF]"
+                className="inline-flex h-9 w-9 cursor-pointer items-center justify-center border border-[#D6D1C6] bg-[#FFFFFF] disabled:opacity-50"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -905,8 +997,9 @@ export function AdminCategoriesTab({
             <div className="mt-6 flex justify-end gap-3">
               <button
                 type="button"
-                onClick={() => setFormOpen(false)}
-                className="min-h-[42px] cursor-pointer border border-[#D6D1C6] bg-[#FFFFFF] px-5 text-[13px]"
+                disabled={saving}
+                onClick={handleCloseForm}
+                className="min-h-[42px] cursor-pointer border border-[#D6D1C6] bg-[#FFFFFF] px-5 text-[13px] disabled:opacity-50"
               >
                 {tr(locale, 'انصراف', 'Cancel', 'إلغاء')}
               </button>
@@ -932,10 +1025,11 @@ export function AdminCategoriesTab({
             <div
               role="dialog"
               aria-modal="true"
-              onClick={() => setDeleteTarget(null)}
+              onClick={handleCloseDelete}
               className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4"
             >
               <div
+                ref={deleteDialogRef}
                 onClick={(e) => e.stopPropagation()}
                 className="w-full max-w-md border border-[#D8B9B6] bg-[#FAF9F6] p-6 text-[#141413]"
               >
@@ -955,9 +1049,11 @@ export function AdminCategoriesTab({
                 </p>
                 <div className="mt-6 flex justify-end gap-3">
                   <button
+                    ref={deleteCancelBtnRef}
                     type="button"
-                    onClick={() => setDeleteTarget(null)}
-                    className="min-h-[42px] cursor-pointer border border-[#D6D1C6] bg-[#FFFFFF] px-5 text-[13px]"
+                    disabled={Boolean(busyId)}
+                    onClick={handleCloseDelete}
+                    className="min-h-[42px] cursor-pointer border border-[#D6D1C6] bg-[#FFFFFF] px-5 text-[13px] disabled:opacity-50"
                   >
                     {blockMsg
                       ? tr(locale, 'متوجه شدم', 'Close', 'فهمت')

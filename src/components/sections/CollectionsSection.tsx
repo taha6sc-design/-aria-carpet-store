@@ -1,119 +1,108 @@
 import { useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import { ArrowUpLeft, ArrowUpRight } from 'lucide-react';
-import type { CollectionBlueprint, CollectionFilterKey, Locale } from '../../i18n/types';
+import { AlertCircle, ArrowUpLeft, ArrowUpRight, RefreshCw } from 'lucide-react';
+import { useStore } from '../../context/StoreContext';
 import { useLocale } from '../../i18n/LocaleContext';
+import type { HomepageBranchItem } from '../../types/commerce';
+import { getVisibleBranches, resolveCmsText } from '../../utils/homepageVisibility';
+import { tr } from '../../utils/localization';
+import { navigateTo } from '../../utils/router';
 import { Container } from '../ui/Container';
-import { EditorialImageFrame, type FrameTone } from '../ui/EditorialImageFrame';
+import { EditorialImageFrame } from '../ui/EditorialImageFrame';
 import { SectionHeading } from '../ui/SectionHeading';
 import { CollectionDrawer } from './CollectionDrawer';
 
-const COLLECTION_FRAME_TONES: Record<string, FrameTone> = {
-  'slot-classical-medallion': 'travertine',
-  'slot-classical-border': 'sand',
-  'slot-contemporary-grid': 'linen',
-  'slot-contemporary-horizon': 'travertine',
-  'slot-silk-vault': 'umber',
-  'slot-silk-lattice': 'charcoal',
-};
-
-import imgKashanMedallion from '../../assets/images/collection_kashan_medallion_1798335746434.jpg';
-import imgTabrizBorder from '../../assets/images/collection_tabriz_border_1798335747524.jpg';
-import imgModernGeometric from '../../assets/images/collection_modern_geometric_1798335747275.jpg';
-import imgQashqaiTribal from '../../assets/images/collection_qashqai_tribal_1798335747665.jpg';
-import imgIsfahanSilk from '../../assets/images/collection_isfahan_silk_1798335748386.jpg';
-import imgSilkLattice from '../../assets/images/collection_silk_lattice_1798423815618.jpg';
-
-const COLLECTION_IMAGES: Record<string, { src: string; alt: Record<Locale, string> }> = {
-  'slot-classical-medallion': {
-    src: imgKashanMedallion,
-    alt: {
-      fa: 'تصویر نمایشی موقت از فرش سنتی ترنج‌دار کاشان',
-      en: 'Temporary preview of a traditional Kashan medallion Persian carpet',
-      ar: 'صورة مؤقتة لسجادة كاشان فارسية تقليدية',
-    },
-  },
-  'slot-classical-border': {
-    src: imgTabrizBorder,
-    alt: {
-      fa: 'تصویر نمایشی موقت از حاشیه معماری فرش تبریز',
-      en: 'Temporary preview of a layered border Tabriz Persian carpet',
-      ar: 'صورة مؤقتة لحواف سجادة تبريز فارسية',
-    },
-  },
-  'slot-contemporary-grid': {
-    src: imgModernGeometric,
-    alt: {
-      fa: 'تصویر نمایشی موقت از فرش مدرن هندسی ایرانی',
-      en: 'Temporary preview of a modern geometric Persian carpet',
-      ar: 'صورة مؤقتة لسجادة فارسية هندسية معاصرة',
-    },
-  },
-  'slot-contemporary-horizon': {
-    src: imgQashqaiTribal,
-    alt: {
-      fa: 'تصویر نمایشی موقت از فرش عشایری قشقایی',
-      en: 'Temporary preview of a Qashqai tribal Persian rug',
-      ar: 'صورة مؤقتة لسجادة قشقاي قبلية فارسية',
-    },
-  },
-  'slot-silk-vault': {
-    src: imgIsfahanSilk,
-    alt: {
-      fa: 'تصویر نمایشی موقت از فرش ابریشمی اصفهان',
-      en: 'Temporary preview of a fine silk Isfahan Persian carpet',
-      ar: 'صورة مؤقتة لسجادة أصفهان حريرية فاخرة',
-    },
-  },
-  'slot-silk-lattice': {
-    src: imgSilkLattice,
-    alt: {
-      fa: 'نمای نزدیک بافت ابریشم دستباف ایرانی با نورپردازی معماری ملایم',
-      en: 'Close-up Persian silk lattice carpet weave in soft architectural light',
-      ar: 'لقطة مقربة لنسيج سجادة حرير فارسية بإضاءة معمارية ناعمة',
-    },
-  },
-};
+function openBranchDestination(url: string) {
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith('/shop')) {
+    const qIndex = trimmed.indexOf('?');
+    if (qIndex >= 0) {
+      const params = new URLSearchParams(trimmed.slice(qIndex + 1));
+      navigateTo({ page: 'shop', category: params.get('category') ?? undefined });
+    } else {
+      navigateTo({ page: 'shop' });
+    }
+    return true;
+  }
+  if (trimmed.startsWith('#')) {
+    document.querySelector(trimmed)?.scrollIntoView({ behavior: 'smooth' });
+    return true;
+  }
+  if (trimmed === '/quote') {
+    navigateTo({ page: 'quote' });
+    return true;
+  }
+  if (trimmed === '/about') {
+    navigateTo({ page: 'about' });
+    return true;
+  }
+  if (/^https:\/\//i.test(trimmed)) {
+    window.location.assign(trimmed);
+    return true;
+  }
+  return false;
+}
 
 export function CollectionsSection() {
-  const { locale, dir, t, formatNumber } = useLocale();
-  const [activeFilter, setActiveFilter] = useState<CollectionFilterKey>('all');
-  const [selectedSlot, setSelectedSlot] = useState<CollectionBlueprint | null>(null);
+  const { locale, dir, formatNumber } = useLocale();
+  const {
+    homepageContent,
+    homepageContentLoading,
+    homepageContentError,
+    refreshHomepageContent,
+  } = useStore();
+  const [activeFilter, setActiveFilter] = useState<string>('all');
+  const [selectedBranch, setSelectedBranch] = useState<HomepageBranchItem | null>(null);
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
 
-  const visibleItems = useMemo(() => {
-    if (activeFilter === 'all') {
-      return t.collections.items;
-    }
-    return t.collections.items.filter((item) => item.category === activeFilter);
-  }, [activeFilter, t.collections.items]);
+  const branches = homepageContent?.branches ?? null;
 
-  const activeDrawerItem = useMemo(() => {
-    if (!selectedSlot) {
-      return null;
+  const enabledItems = useMemo(
+    () => (branches ? getVisibleBranches(branches.items) : []),
+    [branches]
+  );
+
+  // Build filter tabs dynamically from enabled branch categoryKey + localized tag
+  const filters = useMemo(() => {
+    const allLabel =
+      resolveCmsText(branches?.allFilterLabel, locale) ||
+      tr(locale, 'همه مجموعه‌ها', 'All collections', 'جميع المجموعات');
+    const seen = new Map<string, string>();
+    for (const item of enabledItems) {
+      const key = item.categoryKey.trim() || 'general';
+      if (!seen.has(key)) {
+        seen.set(key, resolveCmsText(item.tag, locale) || key);
+      }
     }
-    return t.collections.items.find((item) => item.id === selectedSlot.id) ?? null;
-  }, [selectedSlot, t.collections.items]);
+    return [
+      { key: 'all', label: allLabel },
+      ...Array.from(seen.entries()).map(([key, label]) => ({ key, label })),
+    ];
+  }, [branches?.allFilterLabel, enabledItems, locale]);
+
+  const effectiveFilter = filters.some((f) => f.key === activeFilter) ? activeFilter : 'all';
+
+  const visibleItems = useMemo(() => {
+    if (effectiveFilter === 'all') return enabledItems;
+    return enabledItems.filter((item) => (item.categoryKey.trim() || 'general') === effectiveFilter);
+  }, [effectiveFilter, enabledItems]);
+
+  if (branches && !branches.enabled) {
+    return null;
+  }
 
   const handleTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, currentIndex: number) => {
-    const filters = t.collections.filters;
     const total = filters.length;
-    if (total === 0) {
-      return;
-    }
+    if (total === 0) return;
 
     const nextKey = dir === 'rtl' ? 'ArrowLeft' : 'ArrowRight';
     const prevKey = dir === 'rtl' ? 'ArrowRight' : 'ArrowLeft';
 
     let nextIndex: number | null = null;
-    if (event.key === nextKey) {
-      nextIndex = (currentIndex + 1) % total;
-    } else if (event.key === prevKey) {
-      nextIndex = (currentIndex - 1 + total) % total;
-    } else if (event.key === 'Home') {
-      nextIndex = 0;
-    } else if (event.key === 'End') {
-      nextIndex = total - 1;
-    }
+    if (event.key === nextKey) nextIndex = (currentIndex + 1) % total;
+    else if (event.key === prevKey) nextIndex = (currentIndex - 1 + total) % total;
+    else if (event.key === 'Home') nextIndex = 0;
+    else if (event.key === 'End') nextIndex = total - 1;
 
     if (nextIndex !== null) {
       event.preventDefault();
@@ -123,10 +112,25 @@ export function CollectionsSection() {
     }
   };
 
+  const handleBranchClick = (item: HomepageBranchItem) => {
+    if (item.targetUrl && openBranchDestination(item.targetUrl)) {
+      return;
+    }
+    setSelectedBranch(item);
+  };
+
   const ArrowIcon = dir === 'rtl' ? ArrowUpLeft : ArrowUpRight;
-  const activeTabId = `collections-tab-${activeFilter}`;
-  const tabPanelId = 'collections-tabpanel';
-  const drawerImage = activeDrawerItem ? COLLECTION_IMAGES[activeDrawerItem.id] : undefined;
+  const kicker = resolveCmsText(branches?.kicker, locale);
+  const title = resolveCmsText(branches?.title, locale);
+  const subtitle = resolveCmsText(branches?.subtitle, locale);
+  const emptyMessage =
+    resolveCmsText(branches?.emptyMessage, locale) ||
+    tr(
+      locale,
+      'هنوز شاخه‌ای در این بخش ثبت نشده است.',
+      'No carpet branches are published yet.',
+      'لم يتم نشر أي فئات بعد.'
+    );
 
   return (
     <section
@@ -135,63 +139,100 @@ export function CollectionsSection() {
     >
       <Container>
         <div className="flex flex-col justify-between gap-8 lg:flex-row lg:items-end">
-          <SectionHeading
-            kicker={t.collections.kicker}
-            title={t.collections.title}
-            description={t.collections.description}
-            tone="light"
-          />
+          {(kicker || title || subtitle) && (
+            <SectionHeading
+              kicker={kicker}
+              title={title}
+              description={subtitle}
+              tone="light"
+            />
+          )}
 
-          {/* WAI-ARIA Tabs with Roving Tabindex & RTL/LTR Arrow Navigation */}
-          <div
-            role="tablist"
-            aria-label={t.collections.title}
-            className="grid w-full grid-cols-2 gap-1 border border-[#DCD7CD] bg-[#ECE9E2] p-1 sm:flex sm:w-auto sm:flex-wrap"
-          >
-            {t.collections.filters.map((filter, idx) => {
-              const isSelected = filter.key === activeFilter;
-              return (
-                <button
-                  key={filter.key}
-                  ref={(el) => {
-                    tabRefs.current[filter.key] = el;
-                  }}
-                  id={`collections-tab-${filter.key}`}
-                  type="button"
-                  role="tab"
-                  aria-selected={isSelected}
-                  aria-controls={tabPanelId}
-                  tabIndex={isSelected ? 0 : -1}
-                  onClick={() => setActiveFilter(filter.key)}
-                  onKeyDown={(event) => handleTabKeyDown(event, idx)}
-                  className={`min-h-[44px] cursor-pointer whitespace-nowrap px-3.5 text-center text-[13px] font-medium transition-colors duration-200 sm:px-4 ${
-                    isSelected
-                      ? 'bg-[#141413] text-[#F6F5F1]'
-                      : 'text-[#555047] hover:text-[#141413]'
-                  }`}
-                >
-                  {filter.label}
-                </button>
-              );
-            })}
-          </div>
+          {filters.length > 2 && (
+            <div
+              role="tablist"
+              aria-label={title}
+              className="grid w-full grid-cols-2 gap-1 border border-[#DCD7CD] bg-[#ECE9E2] p-1 sm:flex sm:w-auto sm:flex-wrap"
+            >
+              {filters.map((filter, idx) => {
+                const isSelected = filter.key === effectiveFilter;
+                return (
+                  <button
+                    key={filter.key}
+                    ref={(el) => {
+                      tabRefs.current[filter.key] = el;
+                    }}
+                    id={`collections-tab-${filter.key}`}
+                    type="button"
+                    role="tab"
+                    aria-selected={isSelected}
+                    aria-controls="collections-tabpanel"
+                    tabIndex={isSelected ? 0 : -1}
+                    onClick={() => setActiveFilter(filter.key)}
+                    onKeyDown={(event) => handleTabKeyDown(event, idx)}
+                    className={`min-h-[44px] cursor-pointer whitespace-nowrap px-3.5 text-center text-[13px] font-medium transition-colors duration-200 sm:px-4 ${
+                      isSelected
+                        ? 'bg-[#141413] text-[#F6F5F1]'
+                        : 'text-[#555047] hover:text-[#141413]'
+                    }`}
+                  >
+                    {filter.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
-        {/* Linked WAI-ARIA Tabpanel */}
         <div
-          id={tabPanelId}
+          id="collections-tabpanel"
           role="tabpanel"
-          aria-labelledby={activeTabId}
+          aria-labelledby={`collections-tab-${effectiveFilter}`}
           tabIndex={0}
           className="mt-12 sm:mt-14 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#9C815D]"
         >
-          {visibleItems.length > 0 ? (
+          {homepageContentLoading && enabledItems.length === 0 ? (
+            <div className="grid grid-cols-1 gap-x-8 gap-y-12 md:grid-cols-2 lg:grid-cols-3">
+              {[0, 1, 2].map((idx) => (
+                <div
+                  key={idx}
+                  className="aspect-[4/5] animate-pulse border border-[#D9D5CC] bg-[#ECE9E2]"
+                />
+              ))}
+            </div>
+          ) : homepageContentError && enabledItems.length === 0 ? (
+            <div
+              role="alert"
+              className="border border-[#D8B9B6] bg-[#FAF4F3] p-10 text-center text-[#7A3530]"
+            >
+              <AlertCircle className="mx-auto h-6 w-6" strokeWidth={1.6} aria-hidden="true" />
+              <p className="mt-3 text-[15px] font-medium">
+                {tr(
+                  locale,
+                  'بارگذاری شاخه‌های فرش با خطا مواجه شد.',
+                  'Failed to load carpet branches.',
+                  'تعذر تحميل فئات السجاد.'
+                )}
+              </p>
+              <button
+                type="button"
+                onClick={() => void refreshHomepageContent()}
+                className="mt-5 inline-flex min-h-[42px] cursor-pointer items-center gap-2 border border-[#7A3530] bg-[#FAF9F6] px-5 text-[13px] font-medium text-[#7A3530] hover:bg-[#7A3530] hover:text-[#FAF9F6]"
+              >
+                <RefreshCw className="h-4 w-4" strokeWidth={1.6} />
+                <span>{tr(locale, 'تلاش مجدد', 'Try again', 'إعادة المحاولة')}</span>
+              </button>
+            </div>
+          ) : visibleItems.length > 0 ? (
             <div className="grid grid-cols-1 gap-x-8 gap-y-12 md:grid-cols-2 lg:grid-cols-3">
               {visibleItems.map((item) => {
-                const tone = COLLECTION_FRAME_TONES[item.id] ?? 'travertine';
-                const image = COLLECTION_IMAGES[item.id];
-                const fullIndex = t.collections.items.findIndex((i) => i.id === item.id) + 1;
+                const fullIndex = enabledItems.findIndex((i) => i.id === item.id) + 1;
                 const formattedIndex = `${fullIndex < 10 ? formatNumber(0) : ''}${formatNumber(fullIndex)}`;
+                const itemTitle = resolveCmsText(item.title, locale);
+                const itemTag = resolveCmsText(item.tag, locale);
+                const itemDesc = resolveCmsText(item.description, locale);
+                const itemCta = resolveCmsText(item.ctaLabel, locale);
+                const itemAlt = resolveCmsText(item.imageAlt, locale);
 
                 return (
                   <article
@@ -200,14 +241,14 @@ export function CollectionsSection() {
                   >
                     <button
                       type="button"
-                      onClick={() => setSelectedSlot(item)}
-                      aria-label={item.title}
+                      onClick={() => handleBranchClick(item)}
+                      aria-label={itemTitle}
                       className="block w-full cursor-pointer text-start focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#9C815D]"
                     >
                       <EditorialImageFrame
-                        tone={tone}
-                        imageSrc={image?.src}
-                        imageAlt={image?.alt[locale]}
+                        tone={item.tone}
+                        imageSrc={item.imageUrl || undefined}
+                        imageAlt={itemAlt}
                         aspectClassName="aspect-[4/5]"
                         className="w-full border-0 border-b border-[#EFECE6]"
                       />
@@ -215,34 +256,38 @@ export function CollectionsSection() {
 
                     <div className="flex flex-1 flex-col bg-[#FFFFFF] p-5 text-start">
                       <div className="flex items-center justify-between gap-3 text-[12px] font-normal text-[#555555]">
-                        <span>{item.subtitle}</span>
+                        <span>{itemTag}</span>
                         <span className="tabular-nums shrink-0">{formattedIndex}</span>
                       </div>
 
                       <h3 className="mt-2 text-[18px] leading-[1.35] font-semibold text-[#111111] sm:text-[19px]">
                         <button
                           type="button"
-                          onClick={() => setSelectedSlot(item)}
+                          onClick={() => handleBranchClick(item)}
                           className="cursor-pointer text-start transition-colors hover:text-[#7B6343]"
                         >
-                          {item.title}
+                          {itemTitle}
                         </button>
                       </h3>
 
-                      <p className="mt-2 flex-1 text-[14px] leading-[1.7] font-normal text-[#555555]">
-                        {item.description}
-                      </p>
+                      {itemDesc && (
+                        <p className="mt-2 flex-1 text-[14px] leading-[1.7] font-normal text-[#555555]">
+                          {itemDesc}
+                        </p>
+                      )}
 
-                      <div className="mt-5 border-t border-[#EFECE6] pt-3">
-                        <button
-                          type="button"
-                          onClick={() => setSelectedSlot(item)}
-                          className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 text-[13px] font-medium text-[#111111] transition-colors hover:text-[#7B6343]"
-                        >
-                          <span>{t.collections.slotActionLabel}</span>
-                          <ArrowIcon className="h-4 w-4" strokeWidth={1.6} />
-                        </button>
-                      </div>
+                      {itemCta && (
+                        <div className="mt-5 border-t border-[#EFECE6] pt-3">
+                          <button
+                            type="button"
+                            onClick={() => handleBranchClick(item)}
+                            className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 text-[13px] font-medium text-[#111111] transition-colors hover:text-[#7B6343]"
+                          >
+                            <span>{itemCta}</span>
+                            <ArrowIcon className="h-4 w-4" strokeWidth={1.6} />
+                          </button>
+                        </div>
+                      )}
                     </div>
                   </article>
                 );
@@ -250,18 +295,18 @@ export function CollectionsSection() {
             </div>
           ) : (
             <div className="border border-[#D9D5CC] bg-[#FAF9F6] p-12 text-center text-[15px] text-[#58554F]">
-              {t.collections.emptyState}
+              {emptyMessage}
             </div>
           )}
         </div>
       </Container>
 
       <CollectionDrawer
-        item={activeDrawerItem}
-        tone={activeDrawerItem ? COLLECTION_FRAME_TONES[activeDrawerItem.id] ?? 'travertine' : 'travertine'}
-        imageSrc={drawerImage?.src}
-        imageAlt={drawerImage?.alt[locale]}
-        onClose={() => setSelectedSlot(null)}
+        item={selectedBranch}
+        statusLabel={resolveCmsText(branches?.drawerStatusLabel, locale)}
+        specsHeading={resolveCmsText(branches?.drawerSpecsHeading, locale)}
+        note={resolveCmsText(branches?.drawerNote, locale)}
+        onClose={() => setSelectedBranch(null)}
       />
     </section>
   );

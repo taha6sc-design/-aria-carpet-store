@@ -10,7 +10,7 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { db, handleFirestoreError, OperationType, retryOnTransientOffline } from '../lib/firebase';
 import type { Category, LocalizedText } from '../types/commerce';
 import { slugifyValue } from '../utils/format';
 
@@ -204,7 +204,7 @@ export const categoriesService = {
         collection(db, CATEGORIES_COLLECTION),
         where('isActive', '==', true)
       );
-      const snap = await getDocs(q);
+      const snap = await retryOnTransientOffline(() => getDocs(q));
       return snap.docs
         .map((d) => mapCategoryDoc(d.id, d.data() as Record<string, unknown>))
         .sort((a, b) => a.sortOrder - b.sortOrder || a.name.fa.localeCompare(b.name.fa, 'fa'));

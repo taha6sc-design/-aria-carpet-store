@@ -16,7 +16,7 @@ import {
   ref as storageRef,
   uploadBytes,
 } from 'firebase/storage';
-import { db, handleFirestoreError, OperationType, storage } from '../lib/firebase';
+import { db, handleFirestoreError, OperationType, retryOnTransientOffline, storage } from '../lib/firebase';
 import type { Locale } from '../i18n/types';
 import type {
   AvailabilityStatus,
@@ -324,7 +324,7 @@ export const productsService = {
   async listActive(): Promise<Product[]> {
     try {
       const q = query(collection(db, PRODUCTS_COLLECTION), where('isActive', '==', true));
-      const snap = await getDocs(q);
+      const snap = await retryOnTransientOffline(() => getDocs(q));
       return snap.docs
         .map((d) => mapProductDoc(d.id, d.data() as Record<string, unknown>))
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt));

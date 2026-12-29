@@ -270,6 +270,20 @@
       "required": ["phone", "whatsapp", "telegram", "email", "instagram", "workingHours", "updatedAt"],
       "additionalProperties": false
     },
+    "HomepageContent": {
+      "title": "HomepageContent",
+      "description": "Dynamic CMS content powering the homepage editorial hero banner, curated featured product picker, authentic carpet branches repeater, and permanence criteria cards.",
+      "type": "object",
+      "properties": {
+        "hero": { "type": "object" },
+        "featured": { "type": "object" },
+        "branches": { "type": "object" },
+        "criteria": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["hero", "featured", "branches", "criteria", "updatedAt"],
+      "additionalProperties": false
+    },
     "Order": {
       "title": "Order",
       "description": "Customer order record with immutable currency/payment method snapshot locked at order creation time.",
@@ -362,6 +376,10 @@
     "/settings/{settingId}": {
       "schema": { "$ref": "#/entities/StoreContactSettings" },
       "description": "Publicly readable store contact settings (storeContact); writable only by verified administrators."
+    },
+    "/settings/homepageContent": {
+      "schema": { "$ref": "#/entities/HomepageContent" },
+      "description": "Publicly readable homepage CMS configuration; writable only by verified administrators."
     },
     "/orders/{orderId}": {
       "schema": { "$ref": "#/entities/Order" },

@@ -1,5 +1,5 @@
 import { doc, getDoc, serverTimestamp, setDoc, Timestamp } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { db, handleFirestoreError, OperationType, retryOnTransientOffline } from '../lib/firebase';
 import type { StoreContactSettings } from '../types/commerce';
 
 const SETTINGS_DOC_PATH = 'settings/storeContact';
@@ -20,29 +20,46 @@ function toIso(val: unknown): string {
   return '';
 }
 
+export interface StoreContactLoadResult {
+  contact: StoreContactSettings;
+  exists: boolean;
+}
+
 export const storeSettingsService = {
-  async getContact(): Promise<StoreContactSettings> {
+  async getContactWithMeta(): Promise<StoreContactLoadResult> {
     try {
-      const snap = await getDoc(doc(db, 'settings', 'storeContact'));
-      if (!snap.exists()) return EMPTY_STORE_CONTACT;
+      const snap = await retryOnTransientOffline(() =>
+        getDoc(doc(db, 'settings', 'storeContact'))
+      );
+      if (!snap.exists()) {
+        return { contact: EMPTY_STORE_CONTACT, exists: false };
+      }
       const data = snap.data() as Record<string, unknown>;
       const wh = (data.workingHours ?? {}) as Record<string, unknown>;
       return {
-        phone: typeof data.phone === 'string' ? data.phone : '',
-        whatsapp: typeof data.whatsapp === 'string' ? data.whatsapp : '',
-        telegram: typeof data.telegram === 'string' ? data.telegram : '',
-        email: typeof data.email === 'string' ? data.email : '',
-        instagram: typeof data.instagram === 'string' ? data.instagram : '',
-        workingHours: {
-          fa: typeof wh.fa === 'string' ? wh.fa : '',
-          en: typeof wh.en === 'string' ? wh.en : '',
-          ar: typeof wh.ar === 'string' ? wh.ar : '',
+        exists: true,
+        contact: {
+          phone: typeof data.phone === 'string' ? data.phone : '',
+          whatsapp: typeof data.whatsapp === 'string' ? data.whatsapp : '',
+          telegram: typeof data.telegram === 'string' ? data.telegram : '',
+          email: typeof data.email === 'string' ? data.email : '',
+          instagram: typeof data.instagram === 'string' ? data.instagram : '',
+          workingHours: {
+            fa: typeof wh.fa === 'string' ? wh.fa : '',
+            en: typeof wh.en === 'string' ? wh.en : '',
+            ar: typeof wh.ar === 'string' ? wh.ar : '',
+          },
+          updatedAt: toIso(data.updatedAt),
         },
-        updatedAt: toIso(data.updatedAt),
       };
-    } catch {
-      return EMPTY_STORE_CONTACT;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.GET, SETTINGS_DOC_PATH);
     }
+  },
+
+  async getContact(): Promise<StoreContactSettings> {
+    const result = await storeSettingsService.getContactWithMeta();
+    return result.contact;
   },
 
   async saveContact(input: Omit<StoreContactSettings, 'updatedAt'>): Promise<StoreContactSettings> {

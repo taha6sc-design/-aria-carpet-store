@@ -1,7 +1,11 @@
-import { ArrowLeft, ArrowRight } from 'lucide-react';
+import { AlertCircle, ArrowLeft, ArrowRight, RefreshCw } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { useLocale } from '../../i18n/LocaleContext';
-import { SHOP_TRANSLATIONS } from '../../i18n/shopTranslations';
+import {
+  resolveCmsText,
+  selectCuratedFeaturedProducts,
+} from '../../utils/homepageVisibility';
+import { tr } from '../../utils/localization';
 import { navigateTo } from '../../utils/router';
 import { Container } from '../ui/Container';
 import { SectionHeading } from '../ui/SectionHeading';
@@ -9,16 +13,49 @@ import { ProductCard } from './ProductCard';
 
 export function FeaturedProductsSection() {
   const { locale, dir } = useLocale();
-  const st = SHOP_TRANSLATIONS[locale];
-  const { catalogProducts, catalogLoading } = useStore();
+  const {
+    catalogProducts,
+    catalogLoading,
+    catalogError,
+    catalogProductsError,
+    refreshCatalog,
+    homepageContent,
+    homepageContentLoading,
+    homepageContentError,
+    refreshHomepageContent,
+  } = useStore();
   const ArrowIcon = dir === 'rtl' ? ArrowLeft : ArrowRight;
 
-  const featuredProducts = catalogProducts
-    .filter((product) => product.featured || product.badge === 'featured')
-    .slice(0, 4);
+  const featured = homepageContent?.featured ?? null;
 
-  const visibleProducts =
-    featuredProducts.length > 0 ? featuredProducts : catalogProducts.slice(0, 4);
+  if (featured && !featured.enabled) {
+    return null;
+  }
+
+  // Strictly show only manually selected products in their exact configured order (no random fallback)
+  const visibleProducts = featured
+    ? selectCuratedFeaturedProducts(featured.productIds, catalogProducts)
+    : [];
+
+  const isLoading = homepageContentLoading || catalogLoading;
+  const hasLoadError = Boolean(
+    homepageContentError ||
+      catalogProductsError ||
+      (catalogError && visibleProducts.length === 0)
+  );
+
+  const kicker = resolveCmsText(featured?.kicker, locale);
+  const title = resolveCmsText(featured?.title, locale);
+  const subtitle = resolveCmsText(featured?.subtitle, locale);
+  const ctaLabel = resolveCmsText(featured?.ctaLabel, locale);
+  const emptyMessage =
+    resolveCmsText(featured?.emptyMessage, locale) ||
+    tr(
+      locale,
+      'در حال حاضر محصولی برای نمایش در بخش آثار برگزیده انتخاب نشده است.',
+      'No products are currently selected for this showcase.',
+      'لم يتم اختيار أي منتجات لهذا القسم حالياً.'
+    );
 
   return (
     <section
@@ -26,24 +63,28 @@ export function FeaturedProductsSection() {
       className="border-t border-[#E0DCD3] bg-[#FAF9F6] py-16 text-[#141413] sm:py-20 lg:py-28"
     >
       <Container>
-        <div className="flex flex-col justify-between gap-6 sm:flex-row sm:items-end">
-          <SectionHeading
-            kicker={st.homeFeatured.kicker}
-            title={st.homeFeatured.title}
-            description={st.homeFeatured.description}
-            tone="light"
-          />
-          <button
-            type="button"
-            onClick={() => navigateTo({ page: 'shop' })}
-            className="inline-flex min-h-[44px] shrink-0 cursor-pointer items-center gap-2 border border-[#141413] px-6 text-[13px] font-medium whitespace-nowrap text-[#141413] transition-colors hover:bg-[#141413] hover:text-[#FAF9F6]"
-          >
-            <span>{st.homeFeatured.viewAllLabel}</span>
-            <ArrowIcon className="h-4 w-4" strokeWidth={1.6} aria-hidden="true" />
-          </button>
-        </div>
+        {(kicker || title || subtitle || ctaLabel) && (
+          <div className="flex flex-col justify-between gap-6 sm:flex-row sm:items-end">
+            <SectionHeading
+              kicker={kicker}
+              title={title}
+              description={subtitle}
+              tone="light"
+            />
+            {ctaLabel && (
+              <button
+                type="button"
+                onClick={() => navigateTo({ page: 'shop' })}
+                className="inline-flex min-h-[44px] shrink-0 cursor-pointer items-center gap-2 border border-[#141413] px-6 text-[13px] font-medium whitespace-nowrap text-[#141413] transition-colors hover:bg-[#141413] hover:text-[#FAF9F6]"
+              >
+                <span>{ctaLabel}</span>
+                <ArrowIcon className="h-4 w-4" strokeWidth={1.6} aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        )}
 
-        {catalogLoading ? (
+        {isLoading && visibleProducts.length === 0 ? (
           <div className="mt-10 grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4">
             {[0, 1, 2, 3].map((idx) => (
               <div
@@ -52,22 +93,45 @@ export function FeaturedProductsSection() {
               />
             ))}
           </div>
-        ) : visibleProducts.length === 0 ? (
-          <div className="mt-10 border border-[#D6D1C6] bg-[#F6F5F1] px-6 py-14 text-center">
-            <p className="text-[15px] text-[#4F4B44]">
-              {locale === 'fa'
-                ? 'در حال حاضر فرشی در فروشگاه ثبت نشده است. برای استعلام قیمت فرش دلخواه خود می‌توانید درخواست ثبت کنید.'
-                : locale === 'ar'
-                  ? 'لا توجد سجادات منشورة في المتجر حالياً. يمكنك إرسال طلب عرض سعر للسجادة التي تبحث عنها.'
-                  : 'No carpets are published in the catalog yet. You can submit a custom quote request in the meantime.'}
+        ) : hasLoadError && visibleProducts.length === 0 ? (
+          <div
+            role="alert"
+            className="mt-10 border border-[#D8B9B6] bg-[#FAF4F3] px-6 py-12 text-center text-[#7A3530]"
+          >
+            <AlertCircle className="mx-auto h-6 w-6" strokeWidth={1.6} aria-hidden="true" />
+            <p className="mt-3 text-[15px] font-medium">
+              {tr(
+                locale,
+                'بارگذاری بخش آثار برگزیده با خطا مواجه شد.',
+                'Unable to load featured products right now.',
+                'تعذر تحميل المنتجات المختارة حالياً.'
+              )}
+            </p>
+            <p className="mx-auto mt-1.5 max-w-md text-[13px] text-[#5C3A37]">
+              {tr(
+                locale,
+                'لطفاً اتصال اینترنت خود را بررسی کرده و دوباره تلاش کنید.',
+                'Please check your connection and try again.',
+                'يرجى التحقق من اتصال الإنترنت والمحاولة مرة أخرى.'
+              )}
             </p>
             <button
               type="button"
-              onClick={() => navigateTo({ page: 'quote' })}
-              className="mt-6 inline-flex min-h-[44px] cursor-pointer items-center justify-center border border-[#141413] bg-[#141413] px-6 text-[13px] font-medium text-[#FAF9F6] hover:border-[#7B6343] hover:bg-[#7B6343]"
+              onClick={() => {
+                void refreshHomepageContent();
+                void refreshCatalog();
+              }}
+              className="mt-6 inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-2 border border-[#7A3530] bg-[#FAF9F6] px-6 text-[13px] font-medium text-[#7A3530] transition-colors hover:bg-[#7A3530] hover:text-[#FAF9F6]"
             >
-              {st.nav.quoteLabel}
+              <RefreshCw className="h-4 w-4" strokeWidth={1.6} aria-hidden="true" />
+              <span>{tr(locale, 'تلاش مجدد', 'Try again', 'إعادة المحاولة')}</span>
             </button>
+          </div>
+        ) : visibleProducts.length === 0 ? (
+          <div className="mt-10 border border-[#D6D1C6] bg-[#F6F5F1] px-6 py-14 text-center">
+            <p className="mx-auto max-w-xl text-[15px] leading-[1.8] text-[#4F4B44]">
+              {emptyMessage}
+            </p>
           </div>
         ) : (
           <div className="mt-10 grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4">

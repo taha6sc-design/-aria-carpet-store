@@ -18,6 +18,7 @@ import { useStore } from '../../context/StoreContext';
 import { useDrawerA11y } from '../../hooks/useDrawerA11y';
 import { useLocale } from '../../i18n/LocaleContext';
 import { SHOP_TRANSLATIONS } from '../../i18n/shopTranslations';
+import { formatAdminFirestoreError } from '../../lib/firebase';
 import {
   deleteQuoteRequest,
   listQuoteRequests,
@@ -41,7 +42,7 @@ import {
 import { Container } from '../ui/Container';
 import { SectionHeading } from '../ui/SectionHeading';
 import { AdminCategoriesTab } from './AdminCategoriesTab';
-import { AdminContactSettingsTab } from './AdminContactSettingsTab';
+import { AdminHomepageContentTab } from './AdminHomepageContentTab';
 import { AdminProductsTab } from './AdminProductsTab';
 import { AdminSecondaryTab, type AdminTabKey } from './AdminSecondaryTab';
 import { ProtectedImage } from './ProtectedImage';
@@ -66,13 +67,15 @@ export function AdminDashboard({ onBackToHome }: AdminDashboardProps) {
     loading: authLoading,
     isAdmin,
     adminCheckLoading,
+    adminCheckError,
     authError,
+    retryAdminCheck,
     signInWithGoogle,
     signOut,
     getIdToken,
   } = useAuth();
 
-  const { storeContact, refreshCatalog, refreshStoreContact } = useStore();
+  const { storeContact, refreshCatalog, refreshStoreContact, refreshHomepageContent } = useStore();
 
   const [activeTab, setActiveTab] = useState<AdminTabKey>('products');
   const [requests, setRequests] = useState<QuoteRequestRecord[]>([]);
@@ -82,7 +85,8 @@ export function AdminDashboard({ onBackToHome }: AdminDashboardProps) {
   const [ordersAdminLoading, setOrdersAdminLoading] = useState(false);
   const [ordersAdminError, setOrdersAdminError] = useState<string | null>(null);
   const [catalogAdminLoading, setCatalogAdminLoading] = useState(false);
-  const [catalogAdminError, setCatalogAdminError] = useState<string | null>(null);
+  const [adminProductsError, setAdminProductsError] = useState<string | null>(null);
+  const [adminCategoriesError, setAdminCategoriesError] = useState<string | null>(null);
   const [loadingList, setLoadingList] = useState(false);
   const [listError, setListError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -100,7 +104,8 @@ export function AdminDashboard({ onBackToHome }: AdminDashboardProps) {
   const [lightbox, setLightbox] = useState<{ url: string; name: string } | null>(null);
 
   const drawerRef = useRef<HTMLElement | null>(null);
-  const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const lightboxRef = useRef<HTMLDivElement | null>(null);
+  const lightboxCloseBtnRef = useRef<HTMLButtonElement | null>(null);
   const BackIcon = dir === 'rtl' ? ArrowRight : ArrowLeft;
 
   const closeDrawer = useCallback(() => {
@@ -110,21 +115,23 @@ export function AdminDashboard({ onBackToHome }: AdminDashboardProps) {
     setSaveError(null);
   }, []);
 
+  const closeLightbox = useCallback(() => {
+    setLightbox(null);
+  }, []);
+
   useDrawerA11y({
     isOpen: Boolean(selected) && !lightbox,
     onClose: closeDrawer,
     containerRef: drawerRef,
-    initialFocusRef: closeButtonRef,
+    initialFocusRef: drawerRef,
   });
 
-  useEffect(() => {
-    if (!lightbox) return undefined;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setLightbox(null);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [lightbox]);
+  useDrawerA11y({
+    isOpen: Boolean(lightbox),
+    onClose: closeLightbox,
+    containerRef: lightboxRef,
+    initialFocusRef: lightboxCloseBtnRef,
+  });
 
   const loadData = useCallback(async () => {
     if (!isAdmin) return;
@@ -134,33 +141,61 @@ export function AdminDashboard({ onBackToHome }: AdminDashboardProps) {
       const [rows, token] = await Promise.all([listQuoteRequests(), getIdToken()]);
       setRequests(rows);
       setIdToken(token);
-    } catch {
-      setListError(t.admin.loadError);
+    } catch (err) {
+      setListError(formatAdminFirestoreError(err, locale, t.admin.loadError));
     } finally {
       setLoadingList(false);
     }
-  }, [isAdmin, getIdToken, t.admin.loadError]);
+  }, [isAdmin, getIdToken, locale, t.admin.loadError]);
 
   const loadAdminCatalog = useCallback(async () => {
     if (!isAdmin) return;
     setCatalogAdminLoading(true);
-    setCatalogAdminError(null);
+    setAdminProductsError(null);
+    setAdminCategoriesError(null);
     try {
-      const [prods, cats] = await Promise.all([
+      const [prodsResult, catsResult] = await Promise.allSettled([
         productsService.listAllForAdmin(),
         categoriesService.listAllForAdmin(),
       ]);
-      setAdminProducts(prods);
-      setAdminCategories(cats);
-    } catch {
-      setCatalogAdminError(
-        tr(
-          locale,
-          'خطا در خواندن محصولات یا دسته‌بندی‌ها از Firestore. از انتشار فایل‌های firestore.rules و storage.rules مطمئن شوید.',
-          'Failed to load products or categories from Firestore. Verify firestore.rules are published.',
-          'تعذر تحميل المنتجات أو الفئات من Firestore. يرجى التأكد من نشر firestore.rules و storage.rules.'
-        )
-      );
+
+      if (prodsResult.status === 'fulfilled') {
+        setAdminProducts(prodsResult.value);
+        setAdminProductsError(null);
+      } else {
+        setAdminProducts([]);
+        setAdminProductsError(
+          formatAdminFirestoreError(
+            prodsResult.reason,
+            locale,
+            tr(
+              locale,
+              'خطا در خواندن محصولات از Firestore. دسترسی مدیر و قوانین پایگاه داده را بررسی کنید.',
+              'Failed to load products from Firestore. Verify admin access and database rules.',
+              'تعذر تحميل المنتجات من Firestore. تحقق من صلاحية المدير وقواعد قاعدة البيانات.'
+            )
+          )
+        );
+      }
+
+      if (catsResult.status === 'fulfilled') {
+        setAdminCategories(catsResult.value);
+        setAdminCategoriesError(null);
+      } else {
+        setAdminCategories([]);
+        setAdminCategoriesError(
+          formatAdminFirestoreError(
+            catsResult.reason,
+            locale,
+            tr(
+              locale,
+              'خطا در خواندن دسته‌بندی‌ها از Firestore. دسترسی مدیر و قوانین پایگاه داده را بررسی کنید.',
+              'Failed to load categories from Firestore. Verify admin access and database rules.',
+              'تعذر تحميل الفئات من Firestore. تحقق من صلاحية المدير وقواعد قاعدة البيانات.'
+            )
+          )
+        );
+      }
     } finally {
       setCatalogAdminLoading(false);
     }
@@ -173,13 +208,17 @@ export function AdminDashboard({ onBackToHome }: AdminDashboardProps) {
     try {
       const rows = await ordersService.listForAdmin();
       setAdminOrders(rows);
-    } catch {
+    } catch (err) {
       setOrdersAdminError(
-        tr(
+        formatAdminFirestoreError(
+          err,
           locale,
-          'خطا در خواندن سفارش‌ها از Firestore. دسترسی مدیر و انتشار قوانین firestore.rules را بررسی کنید.',
-          'Failed to load orders from Firestore.',
-          'تعذر تحميل الطلبات من Firestore. يرجى التحقق من صلاحية المدير ونشر firestore.rules.'
+          tr(
+            locale,
+            'خطا در خواندن سفارش‌ها از Firestore. دسترسی مدیر و قوانین پایگاه داده را بررسی کنید.',
+            'Failed to load orders from Firestore. Verify admin access and database rules.',
+            'تعذر تحميل الطلبات من Firestore. تحقق من صلاحية المدير وقواعد قاعدة البيانات.'
+          )
         )
       );
     } finally {
@@ -192,6 +231,11 @@ export function AdminDashboard({ onBackToHome }: AdminDashboardProps) {
     setAdminOrders((prev) => prev.map((row) => (row.id === updated.id ? updated : row)));
   }, []);
 
+  const handleUpdateOrderNotes = useCallback(async (order: Order, adminNotes: string) => {
+    const updated = await ordersService.updateAdminNotesAdmin(order, adminNotes);
+    setAdminOrders((prev) => prev.map((row) => (row.id === updated.id ? updated : row)));
+  }, []);
+
   useEffect(() => {
     if (isAdmin) {
       void loadData();
@@ -201,6 +245,8 @@ export function AdminDashboard({ onBackToHome }: AdminDashboardProps) {
       setRequests([]);
       setAdminProducts([]);
       setAdminCategories([]);
+      setAdminProductsError(null);
+      setAdminCategoriesError(null);
       setAdminOrders([]);
       setIdToken(null);
     }
@@ -241,8 +287,8 @@ export function AdminDashboard({ onBackToHome }: AdminDashboardProps) {
           : null
       );
       setSaveMessage(t.admin.detail.savedMessage);
-    } catch {
-      setSaveError(t.admin.detail.saveError);
+    } catch (err) {
+      setSaveError(formatAdminFirestoreError(err, locale, t.admin.detail.saveError));
     } finally {
       setSaving(false);
     }
@@ -257,8 +303,8 @@ export function AdminDashboard({ onBackToHome }: AdminDashboardProps) {
       await deleteQuoteRequest(selected, token);
       setRequests((prev) => prev.filter((row) => row.id !== selected.id));
       closeDrawer();
-    } catch {
-      setSaveError(t.admin.detail.saveError);
+    } catch (err) {
+      setSaveError(formatAdminFirestoreError(err, locale, t.admin.detail.saveError));
     } finally {
       setDeleting(false);
     }
@@ -381,6 +427,39 @@ export function AdminDashboard({ onBackToHome }: AdminDashboardProps) {
               {t.admin.signInButtonLabel}
             </button>
           </div>
+        ) : !isAdmin && adminCheckError ? (
+          <div
+            role="alert"
+            className="mt-12 max-w-xl border border-[#D8B9B6] bg-[#FAF4F3] p-8 sm:p-10"
+          >
+            <div className="flex items-center gap-2.5 text-[#7A3530]">
+              <AlertCircle className="h-5 w-5" strokeWidth={1.6} aria-hidden="true" />
+              <h3 className="text-[16px] font-medium">
+                {tr(
+                  locale,
+                  'خطا در بررسی سطح دسترسی مدیر',
+                  'Unable to verify admin access',
+                  'تعذر التحقق من صلاحية المدير'
+                )}
+              </h3>
+            </div>
+            <p className="mt-3 text-[14px] leading-[1.8] text-[#5C3A37]">
+              {tr(
+                locale,
+                `ارتباط برای بررسی دسترسی حساب کاربری برقرار نشد${adminCheckError.includes(':') ? ` (${adminCheckError.split(':')[1]})` : ''}. لطفاً اتصال شبکه را بررسی کرده و دوباره تلاش کنید.`,
+                `Could not verify your administrator access right now${adminCheckError.includes(':') ? ` (${adminCheckError.split(':')[1]})` : ''}. Please check your connection and retry.`,
+                `تعذر التحقق من صلاحيات حسابك حالياً${adminCheckError.includes(':') ? ` (${adminCheckError.split(':')[1]})` : ''}. تحقق من الاتصال وأعد المحاولة.`
+              )}
+            </p>
+            <button
+              type="button"
+              onClick={() => void retryAdminCheck()}
+              className="mt-6 inline-flex min-h-[44px] cursor-pointer items-center gap-2 border border-[#7A3530] bg-[#FAF9F6] px-6 text-[13px] font-medium text-[#7A3530] transition-colors hover:bg-[#7A3530] hover:text-[#FAF9F6]"
+            >
+              <RefreshCw className="h-4 w-4" strokeWidth={1.6} aria-hidden="true" />
+              <span>{tr(locale, 'تلاش مجدد', 'Try again', 'إعادة المحاولة')}</span>
+            </button>
+          </div>
         ) : !isAdmin ? (
           <div
             role="alert"
@@ -396,6 +475,15 @@ export function AdminDashboard({ onBackToHome }: AdminDashboardProps) {
           </div>
         ) : (
           <div className="mt-10">
+            {authError && (
+              <div
+                role="alert"
+                className="mb-6 flex items-center gap-2.5 border border-[#D8B9B6] bg-[#FAF4F3] px-4 py-3 text-[13px] text-[#7A3530]"
+              >
+                <AlertCircle className="h-4 w-4 shrink-0" strokeWidth={1.6} aria-hidden="true" />
+                <span>{authError}</span>
+              </div>
+            )}
             {/* Admin Module Tabs */}
             <div className="mb-8 flex flex-wrap gap-2 border-b border-[#D6D1C6] pb-4">
               {(
@@ -405,7 +493,7 @@ export function AdminDashboard({ onBackToHome }: AdminDashboardProps) {
                   { key: 'quotes', label: st.adminTabs.quotes, live: true },
                   { key: 'orders', label: st.adminTabs.orders, live: true },
                   { key: 'content', label: st.adminTabs.content, live: true },
-                  { key: 'customers', label: st.adminTabs.customers, live: false },
+                  { key: 'customers', label: st.adminTabs.customers, live: true },
                 ] as const
               ).map((tab) => {
                 const isActive = activeTab === tab.key;
@@ -471,7 +559,7 @@ export function AdminDashboard({ onBackToHome }: AdminDashboardProps) {
                 products={adminProducts}
                 categories={adminCategories}
                 loading={catalogAdminLoading}
-                error={catalogAdminError}
+                error={adminProductsError}
                 onRefresh={loadAdminCatalog}
                 onCatalogChanged={refreshCatalog}
               />
@@ -480,12 +568,16 @@ export function AdminDashboard({ onBackToHome }: AdminDashboardProps) {
                 categories={adminCategories}
                 products={adminProducts}
                 loading={catalogAdminLoading}
-                error={catalogAdminError}
+                error={adminCategoriesError}
                 onRefresh={loadAdminCatalog}
                 onCatalogChanged={refreshCatalog}
               />
             ) : activeTab === 'content' ? (
-              <AdminContactSettingsTab onSaved={refreshStoreContact} />
+              <AdminHomepageContentTab
+                products={adminProducts}
+                onPublished={refreshHomepageContent}
+                onContactSaved={refreshStoreContact}
+              />
             ) : activeTab !== 'quotes' ? (
               <AdminSecondaryTab
                 tab={activeTab}
@@ -494,6 +586,7 @@ export function AdminDashboard({ onBackToHome }: AdminDashboardProps) {
                 ordersError={ordersAdminError}
                 onRefreshOrders={loadAdminOrders}
                 onUpdateOrderStatus={handleUpdateOrderStatus}
+                onUpdateOrderNotes={handleUpdateOrderNotes}
               />
             ) : (
               <>
@@ -553,13 +646,24 @@ export function AdminDashboard({ onBackToHome }: AdminDashboardProps) {
               </div>
             </div>
 
-            {listError && (
+            {listError && requests.length > 0 && (
               <div
                 role="alert"
-                className="mt-6 flex items-center gap-2.5 border border-[#D8B9B6] bg-[#FAF4F3] px-4 py-3 text-[13px] text-[#7A3530]"
+                className="mt-6 flex flex-wrap items-center justify-between gap-3 border border-[#D8B9B6] bg-[#FAF4F3] px-4 py-3 text-[13px] text-[#7A3530]"
               >
-                <AlertCircle className="h-4 w-4 shrink-0" strokeWidth={1.6} aria-hidden="true" />
-                <span>{listError}</span>
+                <div className="flex items-center gap-2.5">
+                  <AlertCircle className="h-4 w-4 shrink-0" strokeWidth={1.6} aria-hidden="true" />
+                  <span>{listError}</span>
+                </div>
+                <button
+                  type="button"
+                  disabled={loadingList}
+                  onClick={() => void loadData()}
+                  className="inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 border border-[#7A3530] bg-[#FAF9F6] px-3 text-[12px] font-medium text-[#7A3530] hover:bg-[#7A3530] hover:text-[#FAF9F6] disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${loadingList ? 'animate-spin' : ''}`} />
+                  <span>{t.admin.refreshLabel}</span>
+                </button>
               </div>
             )}
 
@@ -567,6 +671,33 @@ export function AdminDashboard({ onBackToHome }: AdminDashboardProps) {
               <div className="mt-8 flex items-center gap-3 py-12 text-[14px] text-[#58554F]">
                 <Loader2 className="h-5 w-5 animate-spin text-[#9C815D]" aria-hidden="true" />
                 <span>{t.admin.loadingLabel}</span>
+              </div>
+            ) : listError && requests.length === 0 ? (
+              <div
+                role="alert"
+                className="mt-8 border border-[#D8B9B6] bg-[#FAF4F3] px-6 py-14 text-center text-[#7A3530]"
+              >
+                <AlertCircle className="mx-auto h-7 w-7" strokeWidth={1.6} aria-hidden="true" />
+                <h3 className="font-display mt-3 text-[22px]">
+                  {tr(
+                    locale,
+                    'خطا در بارگذاری درخواست‌های استعلام',
+                    'Failed to load quote requests',
+                    'تعذر تحميل طلبات التسعير'
+                  )}
+                </h3>
+                <p className="mx-auto mt-2 max-w-lg text-[13px] leading-[1.8] text-[#5C3A37]">
+                  {listError}
+                </p>
+                <button
+                  type="button"
+                  disabled={loadingList}
+                  onClick={() => void loadData()}
+                  className="mt-6 inline-flex min-h-[44px] cursor-pointer items-center gap-2 border border-[#7A3530] bg-[#FAF9F6] px-6 text-[13px] font-medium text-[#7A3530] transition-colors hover:bg-[#7A3530] hover:text-[#FAF9F6] disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-4 w-4 ${loadingList ? 'animate-spin' : ''}`} />
+                  <span>{t.admin.refreshLabel}</span>
+                </button>
               </div>
             ) : requests.length === 0 ? (
               <div className="mt-8 border border-[#D6D1C6] bg-[#FAF9F6] px-6 py-14 text-center">
@@ -731,10 +862,11 @@ export function AdminDashboard({ onBackToHome }: AdminDashboardProps) {
         />
         <aside
           ref={drawerRef}
+          tabIndex={-1}
           role="dialog"
           aria-modal="true"
           aria-label={selected ? `${selected.firstName} ${selected.lastName}` : t.admin.title}
-          className={`absolute inset-y-0 end-0 flex w-full max-w-2xl flex-col overflow-y-auto border-s border-[#D6D1C6] bg-[#FAF9F6] text-[#141413] transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+          className={`absolute inset-y-0 end-0 flex w-full max-w-2xl flex-col overflow-y-auto border-s border-[#D6D1C6] bg-[#FAF9F6] text-[#141413] transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] focus:outline-none ${
             selected ? 'translate-x-0' : 'ltr:translate-x-full rtl:-translate-x-full'
           }`}
         >
@@ -753,7 +885,6 @@ export function AdminDashboard({ onBackToHome }: AdminDashboardProps) {
                   </p>
                 </div>
                 <button
-                  ref={closeButtonRef}
                   type="button"
                   onClick={closeDrawer}
                   aria-label={t.admin.closeDetailsLabel}
@@ -990,15 +1121,17 @@ export function AdminDashboard({ onBackToHome }: AdminDashboardProps) {
       {/* Full-size Image Lightbox */}
       {lightbox && (
         <div
+          ref={lightboxRef}
           role="dialog"
           aria-modal="true"
           aria-label={lightbox.name}
-          onClick={() => setLightbox(null)}
+          onClick={closeLightbox}
           className="fixed inset-0 z-[60] flex items-center justify-center bg-black/85 p-4"
         >
           <button
+            ref={lightboxCloseBtnRef}
             type="button"
-            onClick={() => setLightbox(null)}
+            onClick={closeLightbox}
             aria-label={t.admin.closeDetailsLabel}
             className="absolute end-5 top-5 inline-flex h-11 w-11 cursor-pointer items-center justify-center border border-[#FAF9F6]/40 bg-[#080808]/80 text-[#FAF9F6] hover:border-[#9C815D]"
           >

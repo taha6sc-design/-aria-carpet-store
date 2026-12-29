@@ -9,10 +9,12 @@ import {
 } from 'react';
 import { useAuth } from './AuthContext';
 import { useLocale } from '../i18n/LocaleContext';
+import { getFirebaseErrorCode } from '../lib/firebase';
 import { cartService } from '../services/cartService';
 import { categoriesService } from '../services/categoriesService';
 import { customersService } from '../services/customersService';
 import { ordersService, type SubmitOrderInput } from '../services/ordersService';
+import { homepageContentService } from '../services/homepageContentService';
 import { productsService } from '../services/productsService';
 import { EMPTY_STORE_CONTACT, storeSettingsService } from '../services/storeSettingsService';
 import { wishlistService } from '../services/wishlistService';
@@ -20,6 +22,7 @@ import type {
   CartItem,
   Category,
   CurrencyCode,
+  HomepageContent,
   Order,
   OrderStatus,
   PaymentMethod,
@@ -51,11 +54,20 @@ interface StoreContextValue {
   catalogCategories: Category[];
   catalogLoading: boolean;
   catalogError: string | null;
+  catalogProductsError: string | null;
+  catalogCategoriesError: string | null;
   refreshCatalog: () => Promise<void>;
 
   // Admin-configured real storefront contact details
   storeContact: StoreContactSettings;
   refreshStoreContact: () => Promise<void>;
+
+  // Dynamic Homepage CMS content (no hardcoded fallback overriding saved data)
+  homepageContent: HomepageContent | null;
+  homepageContentExists: boolean;
+  homepageContentLoading: boolean;
+  homepageContentError: string | null;
+  refreshHomepageContent: () => Promise<void>;
 
   // Locale-driven currency & payment mode (fa -> IRT/zarinpal, en/ar -> USD/offline_contact)
   activeCurrency: CurrencyCode;
@@ -107,8 +119,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [catalogProducts, setCatalogProducts] = useState<Product[]>([]);
   const [catalogCategories, setCatalogCategories] = useState<Category[]>([]);
   const [catalogLoading, setCatalogLoading] = useState(true);
-  const [catalogError, setCatalogError] = useState<string | null>(null);
+  const [catalogProductsError, setCatalogProductsError] = useState<string | null>(null);
+  const [catalogCategoriesError, setCatalogCategoriesError] = useState<string | null>(null);
   const [storeContact, setStoreContact] = useState<StoreContactSettings>(EMPTY_STORE_CONTACT);
+  const [storeContactError, setStoreContactError] = useState<string | null>(null);
+  const [homepageContent, setHomepageContent] = useState<HomepageContent | null>(null);
+  const [homepageContentExists, setHomepageContentExists] = useState(false);
+  const [homepageContentLoading, setHomepageContentLoading] = useState(true);
+  const [homepageContentError, setHomepageContentError] = useState<string | null>(null);
 
   const [rawCart, setRawCart] = useState<CartItem[]>(() => cartService.load());
   const [isCartOpen, setIsCartOpen] = useState(false);
@@ -136,26 +154,68 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const refreshCatalog = useCallback(async () => {
     setCatalogLoading(true);
-    setCatalogError(null);
+    setCatalogProductsError(null);
+    setCatalogCategoriesError(null);
     try {
-      const [products, categories] = await Promise.all([
+      const [productsResult, categoriesResult] = await Promise.allSettled([
         productsService.listActive(),
         categoriesService.listActive(),
       ]);
-      setCatalogProducts(products);
-      setCatalogCategories(categories);
-    } catch {
-      setCatalogError('CATALOG_LOAD_ERROR');
-      setCatalogProducts([]);
-      setCatalogCategories([]);
+
+      if (productsResult.status === 'fulfilled') {
+        setCatalogProducts(productsResult.value);
+        setCatalogProductsError(null);
+      } else {
+        setCatalogProducts([]);
+        setCatalogProductsError('PRODUCTS_LOAD_ERROR');
+      }
+
+      if (categoriesResult.status === 'fulfilled') {
+        setCatalogCategories(categoriesResult.value);
+        setCatalogCategoriesError(null);
+      } else {
+        setCatalogCategories([]);
+        setCatalogCategoriesError('CATEGORIES_LOAD_ERROR');
+      }
     } finally {
       setCatalogLoading(false);
     }
   }, []);
 
+  const catalogError = useMemo(
+    () => catalogProductsError ?? catalogCategoriesError,
+    [catalogProductsError, catalogCategoriesError]
+  );
+
   const refreshStoreContact = useCallback(async () => {
-    const contact = await storeSettingsService.getContact();
-    setStoreContact(contact);
+    try {
+      const contact = await storeSettingsService.getContact();
+      setStoreContact(contact);
+      setStoreContactError(null);
+    } catch (error) {
+      // Preserve previously loaded contact settings when network/database fetch fails
+      const code = getFirebaseErrorCode(error);
+      setStoreContactError(code ? `STORE_CONTACT_LOAD_ERROR:${code}` : 'STORE_CONTACT_LOAD_ERROR');
+    }
+  }, []);
+
+  const refreshHomepageContent = useCallback(async () => {
+    setHomepageContentLoading(true);
+    setHomepageContentError(null);
+    try {
+      const { content, exists } = await homepageContentService.getWithMeta();
+      setHomepageContent(content);
+      setHomepageContentExists(exists);
+      setHomepageContentError(null);
+    } catch (error) {
+      // Preserve previously loaded homepage content on transient errors; never substitute fake content
+      const code = getFirebaseErrorCode(error);
+      setHomepageContentError(
+        code ? `HOMEPAGE_CONTENT_LOAD_ERROR:${code}` : 'HOMEPAGE_CONTENT_LOAD_ERROR'
+      );
+    } finally {
+      setHomepageContentLoading(false);
+    }
   }, []);
 
   const refreshCustomerOrders = useCallback(async () => {
@@ -177,11 +237,37 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     void refreshCatalog();
     void refreshStoreContact();
-  }, [refreshCatalog, refreshStoreContact]);
+    void refreshHomepageContent();
+  }, [refreshCatalog, refreshStoreContact, refreshHomepageContent]);
 
   useEffect(() => {
     void refreshCustomerOrders();
   }, [refreshCustomerOrders]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const handleOnline = () => {
+      if (catalogProductsError || catalogCategoriesError) {
+        void refreshCatalog();
+      }
+      if (storeContactError) {
+        void refreshStoreContact();
+      }
+      if (homepageContentError) {
+        void refreshHomepageContent();
+      }
+    };
+    window.addEventListener('online', handleOnline);
+    return () => window.removeEventListener('online', handleOnline);
+  }, [
+    catalogProductsError,
+    catalogCategoriesError,
+    storeContactError,
+    homepageContentError,
+    refreshCatalog,
+    refreshStoreContact,
+    refreshHomepageContent,
+  ]);
 
   useEffect(() => {
     cartService.save(rawCart);
@@ -430,9 +516,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       catalogCategories,
       catalogLoading,
       catalogError,
+      catalogProductsError,
+      catalogCategoriesError,
       refreshCatalog,
       storeContact,
       refreshStoreContact,
+      homepageContent,
+      homepageContentExists,
+      homepageContentLoading,
+      homepageContentError,
+      refreshHomepageContent,
       activeCurrency,
       activePaymentMethod,
       cartItems,
@@ -468,9 +561,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       catalogCategories,
       catalogLoading,
       catalogError,
+      catalogProductsError,
+      catalogCategoriesError,
       refreshCatalog,
       storeContact,
       refreshStoreContact,
+      homepageContent,
+      homepageContentExists,
+      homepageContentLoading,
+      homepageContentError,
+      refreshHomepageContent,
       activeCurrency,
       activePaymentMethod,
       cartItems,

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { AlertCircle, Loader2, Search, SlidersHorizontal, X } from 'lucide-react';
+import { AlertCircle, Loader2, RefreshCw, Search, SlidersHorizontal, X } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { useLocale } from '../../i18n/LocaleContext';
 import { SHOP_TRANSLATIONS } from '../../i18n/shopTranslations';
@@ -28,8 +28,16 @@ export function ShopPage({ initialCategorySlug }: ShopPageProps) {
     catalogCategories,
     catalogLoading,
     catalogError,
+    catalogProductsError,
+    catalogCategoriesError,
+    refreshCatalog,
     activeCurrency,
   } = useStore();
+
+  const hasProductsError = Boolean(
+    catalogProductsError || (catalogError && catalogProducts.length === 0)
+  );
+  const hasCategoriesError = Boolean(catalogCategoriesError);
 
   const mainCategories = useMemo(
     () =>
@@ -145,6 +153,34 @@ export function ShopPage({ initialCategorySlug }: ShopPageProps) {
           description={st.shop.description}
           tone="light"
         />
+
+        {/* Category Load Warning (when categories fail independently) */}
+        {!catalogLoading && hasCategoriesError && !hasProductsError && (
+          <div
+            role="alert"
+            className="mt-6 flex flex-wrap items-center justify-between gap-3 border border-[#D4C7B2] bg-[#F7F1E6] px-4 py-3 text-[13px] text-[#5E492D]"
+          >
+            <div className="flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>
+                {tr(
+                  locale,
+                  'بارگذاری دسته‌بندی‌ها با خطا مواجه شد. نمایش محصولات ادامه دارد اما فهرست دسته‌ها ممکن است کامل نباشد.',
+                  'Unable to load categories right now. Products are shown, but category filters may be incomplete.',
+                  'تعذر تحميل الفئات حالياً. تُعرض المنتجات، لكن قائمة الفئات قد تكون غير مكتملة.'
+                )}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => void refreshCatalog()}
+              className="inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 border border-[#9C815D] bg-[#FAF9F6] px-3 text-[12px] font-medium text-[#5E492D] hover:bg-[#9C815D] hover:text-[#FAF9F6]"
+            >
+              <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
+              <span>{tr(locale, 'تلاش مجدد', 'Retry', 'إعادة المحاولة')}</span>
+            </button>
+          </div>
+        )}
 
         {/* Main Category Pills Strip */}
         <div className="mt-8 flex flex-wrap gap-2 border-b border-[#D6D1C6] pb-6">
@@ -359,20 +395,40 @@ export function ShopPage({ initialCategorySlug }: ShopPageProps) {
                       : 'Loading live catalog...'}
                 </span>
               </div>
-            ) : catalogError ? (
+            ) : hasProductsError ? (
               <div
                 role="alert"
-                className="flex items-start gap-3 border border-[#D8B9B6] bg-[#FAF4F3] px-6 py-10 text-[14px] text-[#7A3530]"
+                className="flex flex-col items-start justify-between gap-4 border border-[#D8B9B6] bg-[#FAF4F3] px-6 py-10 text-[14px] text-[#7A3530] sm:flex-row sm:items-center"
               >
-                <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
-                <p>
-                  {tr(
-                    locale,
-                    'خطا در اتصال به کاتالوگ محصولات. لطفاً مطمئن شوید قوانین firestore.rules در پروژه Firebase منتشر شده‌اند.',
-                    'Unable to load products from Firestore. Please confirm firestore.rules are published.',
-                    'تعذر تحميل المنتجات من Firestore. يرجى التأكد من نشر قواعد firestore.rules.'
-                  )}
-                </p>
+                <div className="flex items-start gap-3">
+                  <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
+                  <div>
+                    <p className="font-medium">
+                      {tr(
+                        locale,
+                        'بارگذاری محصولات با خطا مواجه شد.',
+                        'Unable to load products right now.',
+                        'تعذر تحميل المنتجات حالياً.'
+                      )}
+                    </p>
+                    <p className="mt-1 text-[13px] text-[#5C3A37]">
+                      {tr(
+                        locale,
+                        'لطفاً اتصال اینترنت خود را بررسی کرده و دوباره تلاش کنید.',
+                        'Please check your connection and try again.',
+                        'يرجى التحقق من اتصال الإنترنت والمحاولة مرة أخرى.'
+                      )}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void refreshCatalog()}
+                  className="inline-flex min-h-[42px] shrink-0 cursor-pointer items-center gap-2 border border-[#7A3530] bg-[#FAF9F6] px-5 text-[13px] font-medium text-[#7A3530] transition-colors hover:bg-[#7A3530] hover:text-[#FAF9F6]"
+                >
+                  <RefreshCw className="h-4 w-4" strokeWidth={1.6} aria-hidden="true" />
+                  <span>{tr(locale, 'تلاش مجدد', 'Try again', 'إعادة المحاولة')}</span>
+                </button>
               </div>
             ) : catalogProducts.length === 0 ? (
               <div className="border border-[#D6D1C6] bg-[#FAF9F6] px-6 py-16 text-center">

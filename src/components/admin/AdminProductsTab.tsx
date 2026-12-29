@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
@@ -16,8 +16,10 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { useDrawerA11y } from '../../hooks/useDrawerA11y';
 import { useLocale } from '../../i18n/LocaleContext';
 import { SHOP_TRANSLATIONS } from '../../i18n/shopTranslations';
+import { formatAdminFirestoreError } from '../../lib/firebase';
 import { productsService } from '../../services/productsService';
 import type { Category, Product } from '../../types/commerce';
 import {
@@ -73,6 +75,33 @@ export function AdminProductsTab({
   const [deleteTarget, setDeleteTarget] = useState<Product | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  const detailDialogRef = useRef<HTMLDivElement | null>(null);
+  const deleteDialogRef = useRef<HTMLDivElement | null>(null);
+  const deleteCancelBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  const handleCloseDetail = useCallback(() => {
+    setDetailProduct(null);
+  }, []);
+
+  const handleCloseDelete = useCallback(() => {
+    if (busyId) return;
+    setDeleteTarget(null);
+  }, [busyId]);
+
+  useDrawerA11y({
+    isOpen: Boolean(detailProduct),
+    onClose: handleCloseDetail,
+    containerRef: detailDialogRef,
+    initialFocusRef: detailDialogRef,
+  });
+
+  useDrawerA11y({
+    isOpen: Boolean(deleteTarget),
+    onClose: handleCloseDelete,
+    containerRef: deleteDialogRef,
+    initialFocusRef: deleteCancelBtnRef,
+  });
 
   const categoryMap = useMemo(
     () => new Map(categories.map((c) => [c.id, c])),
@@ -149,14 +178,18 @@ export function AdminProductsTab({
           ? tr(locale, 'فرش دوباره فعال شد.', 'Carpet re-activated.', 'تم إعادة تفعيل السجادة.')
           : tr(locale, 'فرش موقتاً غیرفعال شد.', 'Carpet temporarily deactivated.', 'تم إيقاف السجادة مؤقتاً.')
       );
-    } catch {
+    } catch (err) {
       showToast(
         'err',
-        tr(
+        formatAdminFirestoreError(
+          err,
           locale,
-          'خطا در تغییر وضعیت نمایش فرش.',
-          'Failed to update product visibility.',
-          'تعذر تحديث حالة ظهور السجادة.'
+          tr(
+            locale,
+            'خطا در تغییر وضعیت نمایش فرش.',
+            'Failed to update product visibility.',
+            'تعذر تحديث حالة ظهور السجادة.'
+          )
         )
       );
     } finally {
@@ -180,15 +213,23 @@ export function AdminProductsTab({
           'تم حذف السجادة مع الاحتفاظ بسجلات الطلبات السابقة.'
         )
       );
-    } catch {
+    } catch (err) {
       showToast(
         'err',
-        tr(locale, 'خطا در حذف فرش.', 'Failed to delete carpet.', 'تعذر حذف السجادة.')
+        formatAdminFirestoreError(
+          err,
+          locale,
+          tr(locale, 'خطا در حذف فرش.', 'Failed to delete carpet.', 'تعذر حذف السجادة.')
+        )
       );
     } finally {
       setBusyId(null);
     }
   };
+
+  const handleCloseForm = useCallback(() => {
+    setFormOpen(false);
+  }, []);
 
   const handleSaved = async (_product: Product, isNew: boolean) => {
     await Promise.all([onRefresh(), onCatalogChanged()]);
@@ -259,13 +300,24 @@ export function AdminProductsTab({
         </div>
       )}
 
-      {error && (
+      {error && products.length > 0 && (
         <div
           role="alert"
-          className="flex items-start gap-2.5 border border-[#D8B9B6] bg-[#FAF4F3] px-4 py-3 text-[13px] text-[#7A3530]"
+          className="flex flex-wrap items-start justify-between gap-3 border border-[#D8B9B6] bg-[#FAF4F3] px-4 py-3 text-[13px] text-[#7A3530]"
         >
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>{error}</span>
+          <div className="flex items-start gap-2.5">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>{error}</span>
+          </div>
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => void onRefresh()}
+            className="inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 border border-[#7A3530] bg-[#FAF9F6] px-3 text-[12px] font-medium text-[#7A3530] hover:bg-[#7A3530] hover:text-[#FAF9F6] disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+            <span>{tr(locale, 'تلاش مجدد', 'Retry', 'إعادة المحاولة')}</span>
+          </button>
         </div>
       )}
 
@@ -407,6 +459,33 @@ export function AdminProductsTab({
               'جارٍ تحميل السجاد...'
             )}
           </span>
+        </div>
+      ) : error && products.length === 0 ? (
+        <div
+          role="alert"
+          className="border border-[#D8B9B6] bg-[#FAF4F3] px-6 py-14 text-center text-[#7A3530]"
+        >
+          <AlertCircle className="mx-auto h-7 w-7" strokeWidth={1.6} aria-hidden="true" />
+          <h3 className="mt-3 text-[18px] font-semibold">
+            {tr(
+              locale,
+              'خطا در بارگذاری فهرست فرش‌ها',
+              'Failed to load carpets',
+              'تعذر تحميل قائمة السجاد'
+            )}
+          </h3>
+          <p className="mx-auto mt-2 max-w-lg text-[13px] leading-[1.8] text-[#5C3A37]">
+            {error}
+          </p>
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => void onRefresh()}
+            className="mt-6 inline-flex min-h-[44px] cursor-pointer items-center gap-2 border border-[#7A3530] bg-[#FAF9F6] px-6 text-[13px] font-medium text-[#7A3530] transition-colors hover:bg-[#7A3530] hover:text-[#FAF9F6] disabled:opacity-50"
+          >
+            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+            <span>{tr(locale, 'تلاش مجدد', 'Try again', 'إعادة المحاولة')}</span>
+          </button>
         </div>
       ) : products.length === 0 ? (
         <div className="border border-[#D6D1C6] bg-[#FAF9F6] px-6 py-16 text-center">
@@ -741,7 +820,7 @@ export function AdminProductsTab({
         editingProduct={editing}
         categories={categories}
         existingProducts={products}
-        onClose={() => setFormOpen(false)}
+        onClose={handleCloseForm}
         onSaved={handleSaved}
       />
 
@@ -754,12 +833,14 @@ export function AdminProductsTab({
             <div
               role="dialog"
               aria-modal="true"
-              onClick={() => setDetailProduct(null)}
+              onClick={handleCloseDetail}
               className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4"
             >
               <div
+                ref={detailDialogRef}
+                tabIndex={-1}
                 onClick={(e) => e.stopPropagation()}
-                className="max-h-[90vh] w-full max-w-xl overflow-y-auto border border-[#D6D1C6] bg-[#FAF9F6] p-6 text-[#141413]"
+                className="max-h-[90vh] w-full max-w-xl overflow-y-auto border border-[#D6D1C6] bg-[#FAF9F6] p-6 text-[#141413] focus:outline-none"
               >
                 <div className="flex items-start justify-between gap-4 border-b border-[#D6D1C6] pb-4">
                   <div>
@@ -773,7 +854,7 @@ export function AdminProductsTab({
                   </div>
                   <button
                     type="button"
-                    onClick={() => setDetailProduct(null)}
+                    onClick={handleCloseDetail}
                     aria-label={tr(locale, 'بستن', 'Close', 'إغلاق')}
                     className="inline-flex h-10 w-10 cursor-pointer items-center justify-center border border-[#D6D1C6] bg-[#FFFFFF]"
                   >
@@ -885,10 +966,11 @@ export function AdminProductsTab({
             <div
               role="dialog"
               aria-modal="true"
-              onClick={() => setDeleteTarget(null)}
+              onClick={handleCloseDelete}
               className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4"
             >
               <div
+                ref={deleteDialogRef}
                 onClick={(e) => e.stopPropagation()}
                 className="w-full max-w-md border border-[#D8B9B6] bg-[#FAF9F6] p-6 text-[#141413]"
               >
@@ -905,9 +987,11 @@ export function AdminProductsTab({
                 </p>
                 <div className="mt-6 flex justify-end gap-3">
                   <button
+                    ref={deleteCancelBtnRef}
                     type="button"
-                    onClick={() => setDeleteTarget(null)}
-                    className="min-h-[42px] cursor-pointer border border-[#D6D1C6] bg-[#FFFFFF] px-5 text-[13px] font-medium"
+                    disabled={Boolean(busyId)}
+                    onClick={handleCloseDelete}
+                    className="min-h-[42px] cursor-pointer border border-[#D6D1C6] bg-[#FFFFFF] px-5 text-[13px] font-medium disabled:opacity-50"
                   >
                     {tr(locale, 'انصراف', 'Cancel', 'إلغاء')}
                   </button>

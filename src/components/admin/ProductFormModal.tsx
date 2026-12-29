@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -13,6 +13,8 @@ import {
 } from 'lucide-react';
 import { useDrawerA11y } from '../../hooks/useDrawerA11y';
 import { useLocale } from '../../i18n/LocaleContext';
+import type { Locale } from '../../i18n/types';
+import { formatAdminFirestoreError, getFirebaseErrorCode } from '../../lib/firebase';
 import {
   buildProductDocId,
   deleteProductImageFromStorage,
@@ -87,6 +89,118 @@ const TAB_DOT_COLOR: Record<FieldTranslationState, string> = {
   needs_review: 'bg-[#9C815D]',
 };
 
+/** Upper bounds mirroring firestore.rules product validation rules. */
+export const MAX_PRICE_TOMAN = 50_000_000_000;
+export const MAX_PRICE_USD = 5_000_000;
+export const MAX_STOCK_QUANTITY = 100_000;
+export const MAX_DIMENSION_CM = 5_000;
+
+export type NumericParseResult =
+  | { ok: true; value: number }
+  | { ok: false; reason: 'invalid' | 'negative' | 'max' };
+
+/**
+ * Normalizes Persian (۰-۹) and Arabic-Indic (٠-٩) digits to ASCII, converts
+ * Arabic decimal separator (٫) to ".", and strips thousands separators/spaces.
+ */
+export function normalizeNumericInput(raw: string): string {
+  return raw
+    .replace(/[\u06F0-\u06F9]/g, (ch) => String(ch.charCodeAt(0) - 0x06f0))
+    .replace(/[\u0660-\u0669]/g, (ch) => String(ch.charCodeAt(0) - 0x0660))
+    .replace(/\u066B/g, '.')
+    .replace(/[,\u066C\s\u200C]/g, '');
+}
+
+export function parseValidatedInteger(raw: string, max: number): NumericParseResult {
+  const normalized = normalizeNumericInput(raw);
+  if (normalized === '') return { ok: true, value: 0 };
+  if (normalized.startsWith('-')) return { ok: false, reason: 'negative' };
+  if (!/^\d+$/.test(normalized)) return { ok: false, reason: 'invalid' };
+  const value = Number(normalized);
+  if (!Number.isSafeInteger(value) || value < 0) return { ok: false, reason: 'max' };
+  if (value > max) return { ok: false, reason: 'max' };
+  return { ok: true, value };
+}
+
+export function parseValidatedDecimal(raw: string, max: number): NumericParseResult {
+  const normalized = normalizeNumericInput(raw);
+  if (normalized === '') return { ok: true, value: 0 };
+  if (normalized.startsWith('-')) return { ok: false, reason: 'negative' };
+  if (!/^\d+(\.\d{1,2})?$/.test(normalized)) return { ok: false, reason: 'invalid' };
+  const value = Number(normalized);
+  if (!Number.isFinite(value) || value < 0) return { ok: false, reason: 'invalid' };
+  if (value > max) return { ok: false, reason: 'max' };
+  return { ok: true, value };
+}
+
+class UploadValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'UploadValidationError';
+  }
+}
+
+function formatStorageUploadError(err: unknown, locale: Locale, action: 'upload' | 'replace'): string {
+  if (err instanceof UploadValidationError) {
+    return err.message;
+  }
+
+  const code = getFirebaseErrorCode(err);
+  const suffix = code ? ` (${code})` : '';
+
+  if (code === 'storage/unauthorized' || code === 'storage/unauthenticated') {
+    return `${tr(
+      locale,
+      'آپلود تصویر مجاز نشد. لطفاً وضعیت ورود مدیر و تنظیمات دسترسی فضای ذخیره‌سازی را بررسی کنید.',
+      'Image upload was denied. Please verify admin sign-in status and storage permissions.',
+      'رُفض رفع الصورة. يرجى التحقق من تسجيل دخول المدير وصلاحيات مساحة التخزين.'
+    )}${suffix}`;
+  }
+
+  if (code === 'storage/quota-exceeded') {
+    return `${tr(
+      locale,
+      'سهمیه فضای ذخیره‌سازی تصاویر پر شده است.',
+      'Image storage quota has been exceeded.',
+      'تم تجاوز حصة مساحة تخزين الصور.'
+    )}${suffix}`;
+  }
+
+  if (code === 'storage/retry-limit-exceeded') {
+    return `${tr(
+      locale,
+      'زمان بارگذاری تصویر به پایان رسید. اتصال اینترنت را بررسی کنید و دوباره تلاش کنید.',
+      'Image upload timed out. Please check your connection and try again.',
+      'انتهت مهلة رفع الصورة. يرجى التحقق من الاتصال والمحاولة مجدداً.'
+    )}${suffix}`;
+  }
+
+  if (code === 'storage/canceled') {
+    return `${tr(
+      locale,
+      'بارگذاری تصویر لغو شد.',
+      'Image upload was canceled.',
+      'تم إلغاء رفع الصورة.'
+    )}${suffix}`;
+  }
+
+  if (action === 'replace') {
+    return `${tr(
+      locale,
+      'خطا در جایگزینی تصویر. لطفاً دوباره تلاش کنید.',
+      'Failed to replace image. Please try again.',
+      'فشل استبدال الصورة. يرجى المحاولة مرة أخرى.'
+    )}${suffix}`;
+  }
+
+  return `${tr(
+    locale,
+    'خطا در بارگذاری تصویر. لطفاً دوباره تلاش کنید.',
+    'Image upload failed. Please try again.',
+    'فشل رفع الصورة. يرجى المحاولة مرة أخرى.'
+  )}${suffix}`;
+}
+
 export function ProductFormModal({
   isOpen,
   editingProduct,
@@ -98,10 +212,11 @@ export function ProductFormModal({
   const { locale, dir } = useLocale();
 
   const modalRef = useRef<HTMLElement | null>(null);
-  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const replaceInputRef = useRef<HTMLInputElement | null>(null);
   const sessionUploadedPathsRef = useRef<string[]>([]);
+  const initializedSessionRef = useRef<string | null>(null);
+  const needsDefaultCategoryRef = useRef(false);
   const [replacingIndex, setReplacingIndex] = useState<number | null>(null);
 
   const [draftProductId, setDraftProductId] = useState('');
@@ -145,7 +260,7 @@ export function ProductFormModal({
   const [error, setError] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
 
-  const handleCancelOrClose = () => {
+  const handleCancelOrClose = useCallback(() => {
     if (saving) return;
     const orphanPaths = [...sessionUploadedPathsRef.current];
     sessionUploadedPathsRef.current = [];
@@ -153,13 +268,13 @@ export function ProductFormModal({
       void Promise.all(orphanPaths.map((p) => deleteProductImageFromStorage(p)));
     }
     onClose();
-  };
+  }, [saving, onClose]);
 
   useDrawerA11y({
     isOpen,
     onClose: handleCancelOrClose,
     containerRef: modalRef,
-    initialFocusRef: closeBtnRef,
+    initialFocusRef: modalRef,
   });
 
   const mainCategories = useMemo(
@@ -169,6 +284,9 @@ export function ProductFormModal({
         .sort((a, b) => a.sortOrder - b.sortOrder),
     [categories]
   );
+
+  const mainCategoriesRef = useRef(mainCategories);
+  mainCategoriesRef.current = mainCategories;
 
   const subCategories = useMemo(
     () =>
@@ -189,8 +307,14 @@ export function ProductFormModal({
         reedCount,
         density,
         dimensionsLabel,
-        widthCm: Number(widthCm) || 0,
-        lengthCm: Number(lengthCm) || 0,
+        widthCm: (() => {
+          const parsed = parseValidatedDecimal(widthCm, MAX_DIMENSION_CM);
+          return parsed.ok ? parsed.value : 0;
+        })(),
+        lengthCm: (() => {
+          const parsed = parseValidatedDecimal(lengthCm, MAX_DIMENSION_CM);
+          return parsed.ok ? parsed.value : 0;
+        })(),
         badge,
         discountLabel,
       }),
@@ -224,7 +348,18 @@ export function ProductFormModal({
   );
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      initializedSessionRef.current = null;
+      needsDefaultCategoryRef.current = false;
+      return;
+    }
+
+    const sessionKey = editingProduct ? `edit:${editingProduct.id}` : 'new';
+    if (initializedSessionRef.current === sessionKey) {
+      return;
+    }
+    initializedSessionRef.current = sessionKey;
+
     setError(null);
     setUploadError(null);
     setRemovedStoragePaths([]);
@@ -232,6 +367,7 @@ export function ProductFormModal({
     setLangTab('fa');
 
     if (editingProduct) {
+      needsDefaultCategoryRef.current = false;
       setDraftProductId(editingProduct.id);
       setNameFa(editingProduct.name.fa);
       setNameEn(editingProduct.name.en);
@@ -265,12 +401,14 @@ export function ProductFormModal({
       setDiscountLabel(editingProduct.discountLabel);
       setImages([...editingProduct.images].sort((a, b) => a.sortOrder - b.sortOrder));
     } else {
+      const defaultCategoryId = mainCategoriesRef.current[0]?.id ?? '';
+      needsDefaultCategoryRef.current = !defaultCategoryId;
       setDraftProductId(buildProductDocId());
       setNameFa('');
       setNameEn('');
       setNameAr('');
       setSku('');
-      setCategoryId(mainCategories[0]?.id ?? '');
+      setCategoryId(defaultCategoryId);
       setSubcategoryId('');
       setDescFa('');
       setDescEn('');
@@ -297,6 +435,14 @@ export function ProductFormModal({
       setBadge('none');
       setDiscountLabel('');
       setImages([]);
+    }
+  }, [isOpen, editingProduct]);
+
+  useEffect(() => {
+    if (!isOpen || editingProduct || !needsDefaultCategoryRef.current) return;
+    if (mainCategories.length > 0) {
+      setCategoryId((prev) => prev || mainCategories[0].id);
+      needsDefaultCategoryRef.current = false;
     }
   }, [isOpen, editingProduct, mainCategories]);
 
@@ -337,7 +483,7 @@ export function ProductFormModal({
       for (const file of files) {
         const check = validateProductImageFile(file);
         if (check === 'INVALID_IMAGE_TYPE') {
-          throw new Error(
+          throw new UploadValidationError(
             tr(
               locale,
               'فقط فرمت‌های JPG، PNG و WEBP مجاز هستند.',
@@ -347,7 +493,7 @@ export function ProductFormModal({
           );
         }
         if (check === 'INVALID_IMAGE_SIZE') {
-          throw new Error(
+          throw new UploadValidationError(
             tr(
               locale,
               'حجم هر تصویر نباید بیشتر از ۵ مگابایت باشد.',
@@ -373,27 +519,7 @@ export function ProductFormModal({
         }));
       });
     } catch (err) {
-      const rawMsg = err instanceof Error ? err.message : '';
-      if (rawMsg.includes('storage/unauthorized') || rawMsg.includes('storage/unknown')) {
-        setUploadError(
-          tr(
-            locale,
-            'آپلود در Firebase Storage مجاز نشد. لطفاً فعال بودن Storage و انتشار قوانین storage.rules در کنسول Firebase را بررسی کنید.',
-            'Firebase Storage upload was denied. Please verify Storage is enabled and storage.rules are published.',
-            'رُفض رفع الصورة إلى Firebase Storage. يرجى التأكد من تفعيل Storage ونشر قواعد storage.rules.'
-          )
-        );
-      } else {
-        setUploadError(
-          rawMsg ||
-            tr(
-              locale,
-              'خطا در بارگذاری تصویر. دوباره تلاش کنید.',
-              'Image upload failed.',
-              'فشل رفع الصورة. حاول مرة أخرى.'
-            )
-        );
-      }
+      setUploadError(formatStorageUploadError(err, locale, 'upload'));
     } finally {
       setUploading(false);
     }
@@ -411,7 +537,7 @@ export function ProductFormModal({
     try {
       const check = validateProductImageFile(file);
       if (check) {
-        throw new Error(
+        throw new UploadValidationError(
           check === 'INVALID_IMAGE_TYPE'
             ? tr(
                 locale,
@@ -441,11 +567,7 @@ export function ProductFormModal({
         )
       );
     } catch (err) {
-      setUploadError(
-        err instanceof Error
-          ? err.message
-          : tr(locale, 'خطا در جایگزینی تصویر.', 'Failed to replace image.', 'فشل استبدال الصورة.')
-      );
+      setUploadError(formatStorageUploadError(err, locale, 'replace'));
     } finally {
       setUploading(false);
     }
@@ -538,34 +660,176 @@ export function ProductFormModal({
       return;
     }
 
-    const parsedToman = priceToman.trim() === '' ? 0 : Math.round(Number(priceToman.replace(/,/g, '')));
-    const parsedUsd = priceUsd.trim() === '' ? 0 : Number(priceUsd.replace(/,/g, ''));
-    const parsedStock = Math.round(Number(stockQuantity) || 0);
-
-    if (Number.isNaN(parsedToman) || parsedToman < 0) {
-      setError(tr(locale, 'قیمت تومان معتبر نیست.', 'Invalid Toman price.', 'السعر بالتومان غير صالح.'));
+    const tomanResult = parseValidatedInteger(priceToman, MAX_PRICE_TOMAN);
+    if (!tomanResult.ok) {
+      if (tomanResult.reason === 'max') {
+        setError(
+          tr(
+            locale,
+            'قیمت تومان نمی‌تواند بیشتر از ۵۰٬۰۰۰٬۰۰۰٬۰۰۰ باشد.',
+            'Toman price cannot exceed 50,000,000,000.',
+            'لا يمكن أن يتجاوز السعر بالتومان 50,000,000,000.'
+          )
+        );
+      } else if (tomanResult.reason === 'negative') {
+        setError(
+          tr(
+            locale,
+            'قیمت تومان نمی‌تواند منفی باشد.',
+            'Toman price cannot be negative.',
+            'لا يمكن أن يكون السعر بالتومان سالباً.'
+          )
+        );
+      } else {
+        setError(
+          tr(
+            locale,
+            'قیمت تومان باید عدد صحیح معتبر باشد (اعداد فارسی، عربی یا انگلیسی مجاز هستند).',
+            'Toman price must be a valid whole number.',
+            'يجب أن يكون السعر بالتومان عدداً صحيحاً صالحاً.'
+          )
+        );
+      }
       return;
     }
 
-    if (Number.isNaN(parsedUsd) || parsedUsd < 0) {
-      setError(tr(locale, 'قیمت دلار معتبر نیست.', 'Invalid USD price.', 'السعر بالدولار غير صالح.'));
+    const usdResult = parseValidatedDecimal(priceUsd, MAX_PRICE_USD);
+    if (!usdResult.ok) {
+      if (usdResult.reason === 'max') {
+        setError(
+          tr(
+            locale,
+            'قیمت دلار نمی‌تواند بیشتر از ۵٬۰۰۰٬۰۰۰ باشد.',
+            'USD price cannot exceed 5,000,000.',
+            'لا يمكن أن يتجاوز السعر بالدولار 5,000,000.'
+          )
+        );
+      } else if (usdResult.reason === 'negative') {
+        setError(
+          tr(
+            locale,
+            'قیمت دلار نمی‌تواند منفی باشد.',
+            'USD price cannot be negative.',
+            'لا يمكن أن يكون السعر بالدولار سالباً.'
+          )
+        );
+      } else {
+        setError(
+          tr(
+            locale,
+            'قیمت دلار باید عدد معتبر (حداکثر تا ۲ رقم اعشار) باشد.',
+            'USD price must be a valid number with up to 2 decimal places.',
+            'يجب أن يكون السعر بالدولار رقماً صالحاً بحد أقصى خانتين عشريتين.'
+          )
+        );
+      }
       return;
     }
 
-    if (parsedStock < 0) {
-      setError(
-        tr(
-          locale,
-          'موجودی انبار نمی‌تواند منفی باشد.',
-          'Stock quantity cannot be negative.',
-          'لا يمكن أن يكون المخزون سالباً.'
-        )
-      );
+    const stockResult = parseValidatedInteger(stockQuantity, MAX_STOCK_QUANTITY);
+    if (!stockResult.ok) {
+      if (stockResult.reason === 'max') {
+        setError(
+          tr(
+            locale,
+            'موجودی انبار نمی‌تواند بیشتر از ۱۰۰٬۰۰۰ باشد.',
+            'Stock quantity cannot exceed 100,000.',
+            'لا يمكن أن يتجاوز المخزون 100,000.'
+          )
+        );
+      } else if (stockResult.reason === 'negative') {
+        setError(
+          tr(
+            locale,
+            'موجودی انبار نمی‌تواند منفی باشد.',
+            'Stock quantity cannot be negative.',
+            'لا يمكن أن يكون المخزون سالباً.'
+          )
+        );
+      } else {
+        setError(
+          tr(
+            locale,
+            'موجودی انبار باید عدد صحیح معتبر باشد.',
+            'Stock quantity must be a valid whole number.',
+            'يجب أن تكون الكمية عدداً صحيحاً صالحاً.'
+          )
+        );
+      }
       return;
     }
 
-    const wCm = Number(widthCm) || 0;
-    const lCm = Number(lengthCm) || 0;
+    const widthResult = parseValidatedDecimal(widthCm, MAX_DIMENSION_CM);
+    if (!widthResult.ok) {
+      if (widthResult.reason === 'max') {
+        setError(
+          tr(
+            locale,
+            'عرض فرش نمی‌تواند بیشتر از ۵٬۰۰۰ سانتی‌متر باشد.',
+            'Width cannot exceed 5,000 cm.',
+            'لا يمكن أن يتجاوز العرض 5,000 سم.'
+          )
+        );
+      } else if (widthResult.reason === 'negative') {
+        setError(
+          tr(
+            locale,
+            'عرض فرش نمی‌تواند منفی باشد.',
+            'Width cannot be negative.',
+            'لا يمكن أن يكون العرض سالباً.'
+          )
+        );
+      } else {
+        setError(
+          tr(
+            locale,
+            'عرض فرش باید عدد معتبر (حداکثر تا ۲ رقم اعشار) باشد.',
+            'Width must be a valid number with up to 2 decimal places.',
+            'يجب أن يكون العرض رقماً صالحاً بحد أقصى خانتين عشريتين.'
+          )
+        );
+      }
+      return;
+    }
+
+    const lengthResult = parseValidatedDecimal(lengthCm, MAX_DIMENSION_CM);
+    if (!lengthResult.ok) {
+      if (lengthResult.reason === 'max') {
+        setError(
+          tr(
+            locale,
+            'طول فرش نمی‌تواند بیشتر از ۵٬۰۰۰ سانتی‌متر باشد.',
+            'Length cannot exceed 5,000 cm.',
+            'لا يمكن أن يتجاوز الطول 5,000 سم.'
+          )
+        );
+      } else if (lengthResult.reason === 'negative') {
+        setError(
+          tr(
+            locale,
+            'طول فرش نمی‌تواند منفی باشد.',
+            'Length cannot be negative.',
+            'لا يمكن أن يكون الطول سالباً.'
+          )
+        );
+      } else {
+        setError(
+          tr(
+            locale,
+            'طول فرش باید عدد معتبر (حداکثر تا ۲ رقم اعشار) باشد.',
+            'Length must be a valid number with up to 2 decimal places.',
+            'يجب أن يكون الطول رقماً صالحاً بحد أقصى خانتين عشريتين.'
+          )
+        );
+      }
+      return;
+    }
+
+    const parsedToman = tomanResult.value;
+    const parsedUsd = usdResult.value;
+    const parsedStock = stockResult.value;
+    const wCm = widthResult.value;
+    const lCm = lengthResult.value;
     const primaryImg = images.find((i) => i.isPrimary) ?? images[0];
 
     setSaving(true);
@@ -620,11 +884,15 @@ export function ProductFormModal({
         );
       } else {
         setError(
-          tr(
+          formatAdminFirestoreError(
+            err,
             locale,
-            'خطا در ذخیره محصول در Firestore. لطفاً دسترسی مدیر و انتشار قوانین firestore.rules را بررسی کنید.',
-            'Failed to save product in Firestore. Please verify admin permissions and firestore.rules.',
-            'تعذر حفظ المنتج في Firestore. يرجى التحقق من صلاحيات المدير ونشر firestore.rules.'
+            tr(
+              locale,
+              'ذخیره اطلاعات محصول انجام نشد. لطفاً دسترسی مدیر و اتصال اینترنت را بررسی کنید.',
+              'Failed to save product. Please verify admin permissions and your connection.',
+              'تعذر حفظ المنتج. يرجى التحقق من صلاحيات المدير والاتصال.'
+            )
           )
         );
       }
@@ -648,6 +916,7 @@ export function ProductFormModal({
       />
       <aside
         ref={modalRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-label={
@@ -655,7 +924,7 @@ export function ProductFormModal({
             ? tr(locale, 'ویرایش فرش', 'Edit Carpet', 'تعديل السجادة')
             : tr(locale, 'افزودن فرش جدید', 'Add New Carpet', 'إضافة سجادة جديدة')
         }
-        className="relative z-10 flex h-full w-full max-w-3xl flex-col overflow-y-auto border-s border-[#D6D1C6] bg-[#FAF9F6] text-[#141413]"
+        className="relative z-10 flex h-full w-full max-w-3xl flex-col overflow-y-auto border-s border-[#D6D1C6] bg-[#FAF9F6] text-[#141413] focus:outline-none"
       >
         <div className="sticky top-0 z-20 flex items-center justify-between gap-4 border-b border-[#D6D1C6] bg-[#FAF9F6] px-6 py-4">
           <div>
@@ -674,7 +943,6 @@ export function ProductFormModal({
             </p>
           </div>
           <button
-            ref={closeBtnRef}
             type="button"
             onClick={handleCancelOrClose}
             aria-label={tr(locale, 'بستن', 'Close', 'إغلاق')}
@@ -956,10 +1224,8 @@ export function ProductFormModal({
                 </label>
                 <input
                   id="pf-toman"
-                  type="number"
+                  type="text"
                   inputMode="numeric"
-                  min={0}
-                  step={1000}
                   dir="ltr"
                   value={priceToman}
                   onChange={(e) => setPriceToman(e.target.value)}
@@ -987,10 +1253,8 @@ export function ProductFormModal({
                 </label>
                 <input
                   id="pf-usd"
-                  type="number"
+                  type="text"
                   inputMode="decimal"
-                  min={0}
-                  step="0.01"
                   dir="ltr"
                   value={priceUsd}
                   onChange={(e) => setPriceUsd(e.target.value)}
@@ -1013,10 +1277,8 @@ export function ProductFormModal({
                 </label>
                 <input
                   id="pf-stock"
-                  type="number"
+                  type="text"
                   inputMode="numeric"
-                  min={0}
-                  step={1}
                   dir="ltr"
                   value={stockQuantity}
                   onChange={(e) => setStockQuantity(e.target.value)}
@@ -1247,9 +1509,8 @@ export function ProductFormModal({
                   </label>
                   <input
                     id="pf-width"
-                    type="number"
-                    min={0}
-                    max={5000}
+                    type="text"
+                    inputMode="decimal"
                     dir="ltr"
                     value={widthCm}
                     onChange={(e) => setWidthCm(e.target.value)}
@@ -1263,9 +1524,8 @@ export function ProductFormModal({
                   </label>
                   <input
                     id="pf-length"
-                    type="number"
-                    min={0}
-                    max={5000}
+                    type="text"
+                    inputMode="decimal"
                     dir="ltr"
                     value={lengthCm}
                     onChange={(e) => setLengthCm(e.target.value)}

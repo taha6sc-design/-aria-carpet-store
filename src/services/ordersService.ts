@@ -6,10 +6,11 @@ import {
   query,
   serverTimestamp,
   Timestamp,
+  updateDoc,
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { db, handleFirestoreError, OperationType, retryOnTransientOffline } from '../lib/firebase';
 import type { Locale } from '../i18n/types';
 import type {
   CartItem,
@@ -33,6 +34,9 @@ import {
 const ORDERS_COLLECTION = 'orders';
 const TRACKING_COLLECTION = 'orderTracking';
 const TRACKING_CODE_PATTERN = /^ARIA-[0-9]{8}-[A-HJ-NP-Z2-9]{8}$/;
+
+/** Matches firestore.rules orders/{orderId} adminNotes max length. */
+export const ORDER_ADMIN_NOTES_MAX = 3000;
 
 export interface SubmitOrderInput {
   customerId: string | null;
@@ -413,7 +417,9 @@ export const ordersService = {
     const normalized = referenceNumber.trim().toUpperCase();
     if (!TRACKING_CODE_PATTERN.test(normalized)) return null;
     try {
-      const snap = await getDoc(doc(db, TRACKING_COLLECTION, normalized));
+      const snap = await retryOnTransientOffline(() =>
+        getDoc(doc(db, TRACKING_COLLECTION, normalized))
+      );
       if (!snap.exists()) return null;
       return mapTrackingDoc(snap.id, snap.data() as Record<string, unknown>);
     } catch (error) {
@@ -440,6 +446,30 @@ export const ordersService = {
       return {
         ...order,
         status: nextStatus,
+        updatedAt: new Date().toISOString(),
+      };
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `${ORDERS_COLLECTION}/${order.id}`);
+    }
+  },
+
+  /**
+   * Admin-only update for private internal notes stored on /orders/{orderId}.
+   * Never writes to the public /orderTracking projection.
+   */
+  async updateAdminNotesAdmin(order: Order, adminNotes: string): Promise<Order> {
+    const trimmed = adminNotes.trim();
+    if (trimmed.length > ORDER_ADMIN_NOTES_MAX) {
+      throw new Error('ADMIN_NOTES_TOO_LONG');
+    }
+    try {
+      await updateDoc(doc(db, ORDERS_COLLECTION, order.id), {
+        adminNotes: trimmed,
+        updatedAt: serverTimestamp(),
+      });
+      return {
+        ...order,
+        adminNotes: trimmed,
         updatedAt: new Date().toISOString(),
       };
     } catch (error) {

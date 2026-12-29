@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  AlertCircle,
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
@@ -8,6 +9,7 @@ import {
   Info,
   Minus,
   Plus,
+  RefreshCw,
   ShoppingBag,
   X,
   ZoomIn,
@@ -45,6 +47,10 @@ export function ProductDetailPage({ slug }: ProductDetailPageProps) {
     catalogProducts,
     catalogCategories,
     catalogLoading,
+    catalogError,
+    catalogProductsError,
+    catalogCategoriesError,
+    refreshCatalog,
     activePaymentMethod,
     addToCart,
     isWishlisted,
@@ -104,6 +110,58 @@ export function ProductDetailPage({ slug }: ProductDetailPageProps) {
       <section className="min-h-[60vh] bg-[#F6F5F1] py-20 text-[#141413]">
         <Container>
           <div className="h-96 animate-pulse border border-[#D6D1C6] bg-[#ECE9E2]" />
+        </Container>
+      </section>
+    );
+  }
+
+  const hasProductsLoadError = Boolean(
+    catalogProductsError || (catalogError && !product)
+  );
+
+  if (hasProductsLoadError) {
+    return (
+      <section className="min-h-[60vh] border-t border-[#E0DCD3] bg-[#F6F5F1] py-20 text-[#141413]">
+        <Container className="max-w-xl text-center">
+          <div
+            role="alert"
+            className="border border-[#D8B9B6] bg-[#FAF4F3] px-6 py-10 text-[#7A3530]"
+          >
+            <AlertCircle className="mx-auto h-7 w-7" strokeWidth={1.6} aria-hidden="true" />
+            <h1 className="font-display mt-3 text-[26px] text-[#7A3530]">
+              {tr(
+                locale,
+                'خطا در دریافت اطلاعات محصول',
+                'Unable to load product details',
+                'تعذر تحميل تفاصيل المنتج'
+              )}
+            </h1>
+            <p className="mt-2 text-[14px] text-[#5C3A37]">
+              {tr(
+                locale,
+                'ارتباط برای دریافت اطلاعات کاتالوگ برقرار نشد. لطفاً دوباره تلاش کنید.',
+                'We could not load catalog information right now. Please try again.',
+                'تعذر تحميل بيانات الكتالوج حالياً. يرجى المحاولة مرة أخرى.'
+              )}
+            </p>
+            <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
+              <button
+                type="button"
+                onClick={() => void refreshCatalog()}
+                className="inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-2 border border-[#7A3530] bg-[#FAF9F6] px-6 text-[13px] font-medium text-[#7A3530] transition-colors hover:bg-[#7A3530] hover:text-[#FAF9F6]"
+              >
+                <RefreshCw className="h-4 w-4" strokeWidth={1.6} aria-hidden="true" />
+                <span>{tr(locale, 'تلاش مجدد', 'Try again', 'إعادة المحاولة')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => navigateTo({ page: 'shop' })}
+                className="min-h-[44px] cursor-pointer border border-[#141413] bg-[#141413] px-6 text-[13px] font-medium text-[#FAF9F6]"
+              >
+                {st.product.backToShopLabel}
+              </button>
+            </div>
+          </div>
         </Container>
       </section>
     );
@@ -206,6 +264,30 @@ export function ProductDetailPage({ slug }: ProductDetailPageProps) {
             <span>{st.product.backToShopLabel}</span>
           </button>
         </div>
+
+        {catalogCategoriesError && (
+          <div
+            role="status"
+            className="mb-6 flex flex-wrap items-center justify-between gap-3 border border-[#D4C7B2] bg-[#F7F1E6] px-4 py-3 text-[12px] text-[#5E492D]"
+          >
+            <span>
+              {tr(
+                locale,
+                'اطلاعات دسته‌بندی این محصول موقتاً در دسترس نیست.',
+                'Category details for this product are temporarily unavailable.',
+                'بيانات الفئة لهذا المنتج غير متاحة مؤقتاً.'
+              )}
+            </span>
+            <button
+              type="button"
+              onClick={() => void refreshCatalog()}
+              className="inline-flex cursor-pointer items-center gap-1.5 font-medium underline underline-offset-4 hover:text-[#141413]"
+            >
+              <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
+              <span>{tr(locale, 'تلاش مجدد', 'Retry', 'إعادة المحاولة')}</span>
+            </button>
+          </div>
+        )}
 
         <div className="grid grid-cols-1 gap-10 lg:grid-cols-12 lg:gap-14">
           {/* Gallery */}

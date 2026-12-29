@@ -348,6 +348,150 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidCmsMediaUrl(url) {
+      return url is string
+        && url.size() <= 1000
+        && (
+          url == ''
+          || url.matches('^https://[^\\s]+$')
+          || url.matches('^/[^/\\s][^\\s]*$')
+        );
+    }
+
+    function isValidCmsLinkUrl(url) {
+      return url is string
+        && url.size() <= 400
+        && (
+          url == ''
+          || url.matches('^#[A-Za-z0-9_-]+$')
+          || url.matches('^https://[^\\s]+$')
+          || url.matches('^/[^/\\s][^\\s]*$')
+        );
+    }
+
+    function isValidHomepageHero(hero) {
+      return hero is map
+        && hero.keys().hasAll([
+          'kicker', 'heading', 'body', 'imageUrl', 'imageStoragePath', 'imageAlt',
+          'videoUrl', 'caption', 'ctaLabel', 'ctaUrl', 'secondaryCtaLabel',
+          'secondaryCtaUrl', 'status', 'publishAt', 'expireAt', 'standards'
+        ])
+        && hero.keys().hasOnly([
+          'kicker', 'heading', 'body', 'imageUrl', 'imageStoragePath', 'imageAlt',
+          'videoUrl', 'caption', 'ctaLabel', 'ctaUrl', 'secondaryCtaLabel',
+          'secondaryCtaUrl', 'status', 'publishAt', 'expireAt', 'standards'
+        ])
+        && isValidLocalizedText(hero.kicker, 0, 140)
+        && isValidLocalizedText(hero.heading, 0, 240)
+        && isValidLocalizedText(hero.body, 0, 1200)
+        && isValidCmsMediaUrl(hero.imageUrl)
+        && isValidString(hero.imageStoragePath, 0, 300)
+        && isValidLocalizedText(hero.imageAlt, 0, 220)
+        && isValidCmsMediaUrl(hero.videoUrl)
+        && isValidLocalizedText(hero.caption, 0, 200)
+        && isValidLocalizedText(hero.ctaLabel, 0, 80)
+        && isValidCmsLinkUrl(hero.ctaUrl)
+        && isValidLocalizedText(hero.secondaryCtaLabel, 0, 80)
+        && isValidCmsLinkUrl(hero.secondaryCtaUrl)
+        && hero.status in ['active', 'scheduled', 'inactive']
+        && isValidString(hero.publishAt, 0, 40)
+        && isValidString(hero.expireAt, 0, 40)
+        && hero.standards is list
+        && hero.standards.size() <= 6
+        && (hero.standards.size() == 0 || (
+          hero.standards[0] is map
+          && hero.standards[0].keys().hasAll(['id', 'title', 'description'])
+          && hero.standards[0].keys().hasOnly(['id', 'title', 'description'])
+        ));
+    }
+
+    function isValidHomepageFeatured(featured) {
+      return featured is map
+        && featured.keys().hasAll([
+          'enabled', 'kicker', 'title', 'subtitle', 'ctaLabel', 'emptyMessage', 'productIds'
+        ])
+        && featured.keys().hasOnly([
+          'enabled', 'kicker', 'title', 'subtitle', 'ctaLabel', 'emptyMessage', 'productIds'
+        ])
+        && featured.enabled is bool
+        && isValidLocalizedText(featured.kicker, 0, 140)
+        && isValidLocalizedText(featured.title, 0, 200)
+        && isValidLocalizedText(featured.subtitle, 0, 600)
+        && isValidLocalizedText(featured.ctaLabel, 0, 80)
+        && isValidLocalizedText(featured.emptyMessage, 0, 400)
+        && featured.productIds is list
+        && featured.productIds.size() <= 24
+        && (featured.productIds.size() == 0 || featured.productIds[0] is string);
+    }
+
+    function isValidHomepageBranches(branches) {
+      return branches is map
+        && branches.keys().hasAll([
+          'enabled', 'kicker', 'title', 'subtitle', 'allFilterLabel',
+          'emptyMessage', 'drawerStatusLabel', 'drawerSpecsHeading', 'drawerNote', 'items'
+        ])
+        && branches.keys().hasOnly([
+          'enabled', 'kicker', 'title', 'subtitle', 'allFilterLabel',
+          'emptyMessage', 'drawerStatusLabel', 'drawerSpecsHeading', 'drawerNote', 'items'
+        ])
+        && branches.enabled is bool
+        && isValidLocalizedText(branches.kicker, 0, 140)
+        && isValidLocalizedText(branches.title, 0, 200)
+        && isValidLocalizedText(branches.subtitle, 0, 600)
+        && isValidLocalizedText(branches.allFilterLabel, 0, 80)
+        && isValidLocalizedText(branches.emptyMessage, 0, 400)
+        && isValidLocalizedText(branches.drawerStatusLabel, 0, 100)
+        && isValidLocalizedText(branches.drawerSpecsHeading, 0, 160)
+        && isValidLocalizedText(branches.drawerNote, 0, 400)
+        && branches.items is list
+        && branches.items.size() <= 20
+        && (branches.items.size() == 0 || (
+          branches.items[0] is map
+          && branches.items[0].keys().hasAll([
+            'id', 'title', 'tag', 'categoryKey', 'description',
+            'imageUrl', 'imageStoragePath', 'imageAlt', 'tone',
+            'ctaLabel', 'targetUrl', 'plannedFields', 'sortOrder', 'enabled'
+          ])
+          && branches.items[0].enabled is bool
+          && isValidCmsMediaUrl(branches.items[0].imageUrl)
+          && isValidCmsLinkUrl(branches.items[0].targetUrl)
+        ));
+    }
+
+    function isValidHomepageCriteria(criteria) {
+      return criteria is map
+        && criteria.keys().hasAll(['enabled', 'kicker', 'heading', 'intro', 'items'])
+        && criteria.keys().hasOnly(['enabled', 'kicker', 'heading', 'intro', 'items'])
+        && criteria.enabled is bool
+        && isValidLocalizedText(criteria.kicker, 0, 140)
+        && isValidLocalizedText(criteria.heading, 0, 220)
+        && isValidLocalizedText(criteria.intro, 0, 800)
+        && criteria.items is list
+        && criteria.items.size() <= 12
+        && (criteria.items.size() == 0 || (
+          criteria.items[0] is map
+          && criteria.items[0].keys().hasAll([
+            'id', 'title', 'summary', 'body', 'details',
+            'imageUrl', 'imageStoragePath', 'imageAlt',
+            'icon', 'tone', 'variant', 'sortOrder', 'enabled'
+          ])
+          && criteria.items[0].enabled is bool
+          && criteria.items[0].icon in ['shield', 'layers', 'sparkles', 'compass', 'award', 'gem', 'package', 'globe']
+          && criteria.items[0].variant in ['default', 'spotlight', 'bordered']
+          && isValidCmsMediaUrl(criteria.items[0].imageUrl)
+        ));
+    }
+
+    function isValidHomepageContent(data) {
+      return data.keys().hasAll(['hero', 'featured', 'branches', 'criteria', 'updatedAt'])
+        && data.keys().hasOnly(['hero', 'featured', 'branches', 'criteria', 'updatedAt'])
+        && isValidHomepageHero(data.hero)
+        && isValidHomepageFeatured(data.featured)
+        && isValidHomepageBranches(data.branches)
+        && isValidHomepageCriteria(data.criteria)
+        && data.updatedAt is timestamp;
+    }
+
     function isValidTrackingCode(code) {
       return code is string
         && code.matches('^ARIA-[0-9]{8}-[A-HJ-NP-Z2-9]{8}$');
@@ -595,14 +739,16 @@ service cloud.firestore {
       allow delete: if isPrimaryAdminEmail() && adminId != request.auth.uid;
     }
 
-    // Storefront contact settings configured by admin (used on EN/AR order confirmation; no fake fallbacks)
+    // Storefront settings configured by admin (storeContact & homepageContent; no fake fallbacks)
     match /settings/{settingId} {
-      allow get: if settingId == 'storeContact' || isAdmin();
+      allow get: if settingId == 'storeContact' || settingId == 'homepageContent' || isAdmin();
       allow list: if isAdmin();
       allow create, update: if isAdmin()
-        && settingId == 'storeContact'
-        && isValidStoreContact(incoming())
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (
+          (settingId == 'storeContact' && isValidStoreContact(incoming()))
+          || (settingId == 'homepageContent' && isValidHomepageContent(incoming()))
+        );
       allow delete: if false;
     }
 
