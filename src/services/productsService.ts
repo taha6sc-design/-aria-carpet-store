@@ -235,112 +235,80 @@ export async function uploadProductImage(
   options: UploadProductImageOptions = {}
 ): Promise<ProductImage> {
   const err = validateProductImageFile(file);
-  if (err) throw new Error(err);
-
+  if (err) throw createCodedError(err, 'INVALID_IMAGE_FILE');
   if (options.signal?.aborted) {
     throw createCodedError('Upload canceled.', 'storage/canceled');
   }
 
-  // Ensure Firebase Auth session token is hydrated and fresh before hitting Storage rules
   const currentUser = auth.currentUser;
   if (!currentUser) {
-    throw createCodedError(
-      'Admin authentication session is missing.',
-      'storage/unauthenticated'
-    );
+    throw createCodedError('Admin authentication session is missing.', 'storage/unauthenticated');
   }
+
+  let token: string;
   try {
-    await currentUser.getIdToken();
+    token = await currentUser.getIdToken();
   } catch {
-    throw createCodedError(
-      'Failed to refresh authentication token.',
-      'storage/unauthenticated'
-    );
+    throw createCodedError('Failed to refresh authentication token.', 'storage/unauthenticated');
   }
-
-  if (options.signal?.aborted) {
-    throw createCodedError('Upload canceled.', 'storage/canceled');
-  }
-
-  const mimeType = resolveProductImageMime(file);
-  const ext = MIME_TO_EXT[mimeType] ?? 'jpg';
-  const uuid =
-    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-      ? crypto.randomUUID()
-      : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-  const fileName = `${uuid}.${ext}`;
-  const path = `products/${productId}/${fileName}`;
-  const fileRef = storageRef(storage, path);
 
   const timeoutMs = options.timeoutMs ?? 45_000;
   options.onProgress?.(0);
 
-  await new Promise<void>((resolve, reject) => {
-    const task = uploadBytesResumable(fileRef, file, {
-      contentType: mimeType,
-      cacheControl: 'public,max-age=31536000,immutable',
-    });
-
+  const result = await new Promise<{ id: string; url: string; storagePath: string }>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
     let settled = false;
-    let timedOut = false;
-
-    const cleanup = () => {
-      window.clearTimeout(timer);
+    const finish = (callback: () => void) => {
+      if (settled) return;
+      settled = true;
       options.signal?.removeEventListener('abort', handleAbort);
+      xhr.onload = xhr.onerror = xhr.ontimeout = null;
+      callback();
     };
-
     const handleAbort = () => {
-      if (settled) return;
-      task.cancel();
+      xhr.abort();
+      finish(() => reject(createCodedError('Upload canceled.', 'storage/canceled')));
     };
 
-    const timer = window.setTimeout(() => {
-      if (settled) return;
-      timedOut = true;
-      task.cancel();
-    }, timeoutMs);
+    xhr.open('POST', '/api/admin/product-images/upload');
+    xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+    xhr.setRequestHeader('Content-Type', file.type);
+    xhr.setRequestHeader('X-Product-Id', productId);
+    xhr.setRequestHeader('X-File-Name', encodeURIComponent(file.name || 'carpet-image'));
+    xhr.timeout = timeoutMs;
 
-    options.signal?.addEventListener('abort', handleAbort, { once: true });
-
-    task.on(
-      'state_changed',
-      (snapshot) => {
-        if (snapshot.totalBytes > 0) {
-          const pct = Math.min(99, Math.round((snapshot.bytesTransferred / snapshot.totalBytes) * 100));
-          options.onProgress?.(pct);
-        }
-      },
-      (uploadErr) => {
-        if (settled) return;
-        settled = true;
-        cleanup();
-        if (timedOut) {
-          reject(createCodedError('Image upload timed out.', 'storage/retry-limit-exceeded'));
-          return;
-        }
-        reject(uploadErr);
-      },
-      () => {
-        if (settled) return;
-        settled = true;
-        cleanup();
-        resolve();
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && event.total > 0) {
+        options.onProgress?.(Math.min(99, Math.round((event.loaded / event.total) * 100)));
       }
-    );
+    };
+    xhr.onload = () => finish(() => {
+      let body: Record<string, unknown> = {};
+      try { body = JSON.parse(xhr.responseText) as Record<string, unknown>; } catch { /* handled below */ }
+      if (xhr.status < 200 || xhr.status >= 300 ||
+          typeof body.id !== 'string' || typeof body.url !== 'string' ||
+          typeof body.storagePath !== 'string') {
+        const code = typeof body.error === 'string' ? body.error : `HTTP_${xhr.status}`;
+        reject(createCodedError(code, code));
+        return;
+      }
+      resolve({ id: body.id, url: body.url, storagePath: body.storagePath });
+    });
+    xhr.onerror = () => finish(() => reject(createCodedError('Network error during image upload.', 'UPLOAD_NETWORK_ERROR')));
+    xhr.ontimeout = () => finish(() => reject(createCodedError('Image upload timed out.', 'storage/retry-limit-exceeded')));
+    options.signal?.addEventListener('abort', handleAbort, { once: true });
+    if (options.signal?.aborted) {
+      handleAbort();
+      return;
+    }
+    xhr.send(file);
   });
 
-  if (options.signal?.aborted) {
-    void deleteProductImageFromStorage(path);
-    throw createCodedError('Upload canceled.', 'storage/canceled');
-  }
-
-  const url = await getDownloadURL(fileRef);
   options.onProgress?.(100);
-
   return {
-    id: fileName,
-    url,
-    storagePath: path,
+    id: result.id,
+    url: result.url,
+    storagePath: result.storagePath,
     alt: alt.trim().slice(0, 200),
     sortOrder: 0,
     isPrimary: false,
@@ -348,16 +316,28 @@ export async function uploadProductImage(
 }
 
 export async function deleteProductImageFromStorage(storagePath: string): Promise<void> {
-  if (!storagePath || !storagePath.startsWith('products/')) return;
+  const prefix = 'cloudinary:';
+  if (!storagePath.startsWith(prefix)) return; // Keep legacy Firebase image paths untouched.
+
+  const currentUser = auth.currentUser;
+  if (!currentUser) return;
   try {
-    await deleteObject(storageRef(storage, storagePath));
+    const token = await currentUser.getIdToken();
+    await fetch('/api/admin/product-images', {
+      method: 'DELETE',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ storagePath }),
+    });
   } catch {
-    // Ignore missing object errors so Firestore updates are never blocked
+    // Best-effort cleanup; product document updates must not be blocked.
   }
 }
 
 export async function cleanupOrphanProductImages(paths: string[]): Promise<void> {
-  const unique = Array.from(new Set(paths.filter((p) => p && p.startsWith('products/'))));
+  const unique = Array.from(new Set(paths.filter((p) => p.startsWith('cloudinary:'))));
   if (unique.length === 0) return;
   await Promise.allSettled(unique.map((p) => deleteProductImageFromStorage(p)));
 }
