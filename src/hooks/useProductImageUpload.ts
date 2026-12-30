@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Locale } from '../i18n/types';
-import { getFirebaseErrorCode } from '../lib/firebase';
 import {
   cleanupOrphanProductImages,
   MAX_PRODUCT_IMAGES,
@@ -107,7 +106,7 @@ export function formatProductUploadError(
     }
   }
 
-  const code = getFirebaseErrorCode(err);
+  const code = err && typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code ?? '') : '';
   const rawMsg = err instanceof Error ? err.message.toLowerCase() : '';
   const suffix = code ? ` (${code})` : '';
 
@@ -116,8 +115,8 @@ export function formatProductUploadError(
       code,
       message: `${tr(
         locale,
-        'آپلود تصویر رد شد. لطفاً از حساب مدیر خارج و دوباره وارد شوید و قوانین Firebase Storage (storage.rules) را بررسی کنید.',
-        'Upload denied. Please re-sign in as admin and verify Firebase Storage rules (storage.rules).',
+        'آپلود تصویر رد شد. لطفاً از حساب مدیر خارج و دوباره وارد شوید و قوانین مدیریت دسترسی مدیر را بررسی کنید.',
+        'Upload denied. Please re-sign in as admin and verify administrator access.',
         'رُفض رفع الصورة. يرجى إعادة تسجيل الدخول كمدير والتحقق من قواعد Firebase Storage.'
       )}${suffix}`,
     };
@@ -128,8 +127,8 @@ export function formatProductUploadError(
       code,
       message: `${tr(
         locale,
-        'سهمیه فضای ذخیره‌سازی Firebase Storage پر شده است.',
-        'Firebase Storage quota has been exceeded.',
+        'سهمیه فضای ذخیره‌سازی Cloudinary پر شده است.',
+        'Cloudinary storage quota has been exceeded.',
         'تم تجاوز حصة التخزين في Firebase Storage.'
       )}${suffix}`,
     };
@@ -140,8 +139,8 @@ export function formatProductUploadError(
       code,
       message: `${tr(
         locale,
-        'زمان آپلود به پایان رسید. اتصال اینترنت، تنظیمات CORS سطل Storage و فعال بودن Firebase Storage را بررسی کرده و دوباره تلاش کنید.',
-        'Upload timed out. Verify your network, Firebase Storage bucket CORS policy, and retry.',
+        'زمان آپلود به پایان رسید. اتصال اینترنت و تنظیمات آپلود Cloudinary را بررسی کرده و دوباره تلاش کنید.',
+        'Upload timed out. Verify your network and retry the Cloudinary upload.',
         'انتهت مهلة الرفع. تحقق من الاتصال وإعدادات CORS لحاوية Storage وأعد المحاولة.'
       )}${suffix}`,
     };
@@ -185,8 +184,8 @@ export function formatProductUploadError(
       code,
       message: `${tr(
         locale,
-        'خطای شبکه یا CORS در ارتباط با Firebase Storage. مطمئن شوید دامنه سایت در تنظیمات CORS سطل Storage مجاز شده است.',
-        'Network or CORS error contacting Firebase Storage. Ensure your origin is allowed in the bucket CORS configuration.',
+        'خطای شبکه در ارتباط با سرویس آپلود تصویر. لطفاً دوباره تلاش کنید.',
+        'Network error contacting the image upload service. Please retry.',
         'خطأ في الشبكة أو CORS مع Firebase Storage. تأكد من السماح بنطاق الموقع في إعدادات CORS.'
       )}${suffix}`,
     };
