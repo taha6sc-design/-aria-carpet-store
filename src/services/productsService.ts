@@ -11,18 +11,11 @@ import {
   where,
 } from 'firebase/firestore';
 import {
-  deleteObject,
-  getDownloadURL,
-  ref as storageRef,
-  uploadBytesResumable,
-} from 'firebase/storage';
-import {
   auth,
   db,
   handleFirestoreError,
   OperationType,
   retryOnTransientOffline,
-  storage,
 } from '../lib/firebase';
 import { normalizeImageMime } from '../utils/imageCompression';
 import type { Locale } from '../i18n/types';
@@ -43,12 +36,6 @@ const PRODUCTS_COLLECTION = 'products';
 export const MAX_PRODUCT_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB
 export const MAX_PRODUCT_IMAGES = 12;
 const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
-
-const MIME_TO_EXT: Record<string, string> = {
-  'image/jpeg': 'jpg',
-  'image/png': 'png',
-  'image/webp': 'webp',
-};
 
 export interface ProductInput {
   sku: string;
