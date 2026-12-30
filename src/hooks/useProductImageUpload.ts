@@ -123,6 +123,7 @@ export function formatProductUploadError(
   if (['INVALID_IMAGE_FILE', 'INVALID_IMAGE_TYPE', 'IMAGE_CONTENT_MISMATCH', 'CLOUDINARY_INVALID_REQUEST'].includes(code)) return { code, message: message('فایل تصویر معتبر نیست. فقط JPG، PNG و WEBP پشتیبانی می‌شوند.', 'The image file is invalid. Only JPG, PNG, and WEBP are supported.', 'ملف الصورة غير صالح. الصيغ المدعومة هي JPG وPNG وWEBP فقط.') };
   if (['INVALID_IMAGE_SIZE', 'IMAGE_TOO_LARGE', 'HTTP_413'].includes(code)) return { code, message: message('حجم تصویر بیشتر از حد مجاز ۵ مگابایت است.', 'The image exceeds the 5 MB size limit.', 'يتجاوز حجم الصورة الحد الأقصى البالغ 5 ميجابايت.') };
   if (['INVALID_PRODUCT_ID', 'INVALID_IMAGE_ID', 'IMAGE_PRODUCT_MISMATCH', 'CLOUDINARY_INVALID_RESPONSE'].includes(code)) return { code, message: message('شناسه محصول یا تصویر معتبر نیست.', 'The product or image identifier is invalid.', 'معرّف المنتج أو الصورة غير صالح.') };
+  if (code === 'storage/canceled') return { code, message: message('بارگذاری تصویر لغو شد.', 'Image upload was canceled.', 'تم إلغاء رفع الصورة.') };
   if (code === 'CLOUDINARY_TIMEOUT' || code === 'storage/retry-limit-exceeded') return { code, message: message('زمان ارتباط با Cloudinary به پایان رسید. دوباره تلاش کنید.', 'The Cloudinary request timed out. Please retry.', 'انتهت مهلة الاتصال بـCloudinary. يرجى المحاولة مجدداً.') };
   if (['CLOUDINARY_DELETE_FAILED', 'CLOUDINARY_UPLOAD_FAILED', 'CLOUDINARY_UPSTREAM_ERROR', 'HTTP_502', 'HTTP_503'].includes(code)) return { code, message: message('ارتباط با سرویس تصاویر با خطا مواجه شد. دوباره تلاش کنید.', 'The image service returned an error. Please retry.', 'حدث خطأ في خدمة الصور. يرجى المحاولة مجدداً.') };
   if (code === 'UPLOAD_NETWORK_ERROR' || rawMsg.includes('failed to fetch') || rawMsg.includes('network')) return { code, message: message('خطای شبکه هنگام آپلود تصویر رخ داد. اتصال اینترنت را بررسی کنید.', 'A network error interrupted the image upload. Check your connection.', 'حدث خطأ في الشبكة أثناء رفع الصورة. تحقق من الاتصال.') };
@@ -523,12 +524,14 @@ export function useProductImageUpload({
     if (toDelete.length > 0) {
       const result = await cleanupOrphanProductImages(toDelete, productIdRef.current);
       if (result.failed.length > 0) {
-        setBannerError(tr(
-          localeRef.current,
-          'برخی تصاویر قدیمی در Cloudinary حذف نشدند. جزئیات در گزارش سرور ثبت شده است.',
-          'Some old Cloudinary images could not be deleted. Details were logged.',
-          'تعذر حذف بعض الصور القديمة من Cloudinary. تم تسجيل التفاصيل.'
-        ));
+        if (isMountedRef.current) {
+          setBannerError(tr(
+            localeRef.current,
+            'برخی تصاویر قدیمی در Cloudinary حذف نشدند. جزئیات در گزارش سرور ثبت شده است.',
+            'Some old Cloudinary images could not be deleted. Details were logged.',
+            'تعذر حذف بعض الصور القديمة من Cloudinary. تم تسجيل التفاصيل.'
+          ));
+        }
         console.error('[useProductImageUpload.commitSession] Cloudinary cleanup failed:', result.failed);
       }
     }
