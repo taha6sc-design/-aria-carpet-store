@@ -28,6 +28,9 @@ function createFirestoreClient(): Firestore {
 export const db = createFirestoreClient();
 export const auth = getAuth(app);
 export const storage = getStorage(app);
+// Bound retry windows so CORS/rules/network errors surface promptly instead of stalling for 10 minutes
+storage.maxUploadRetryTime = 30_000;
+storage.maxOperationRetryTime = 15_000;
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 

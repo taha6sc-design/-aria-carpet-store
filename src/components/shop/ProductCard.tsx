@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Check, Heart, ImageOff, ShoppingBag } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { useLocale } from '../../i18n/LocaleContext';
@@ -25,6 +25,13 @@ export function ProductCard({ product }: ProductCardProps) {
   const st = SHOP_TRANSLATIONS[locale];
   const { addToCart, isWishlisted, toggleWishlist, openCart } = useStore();
   const [justAdded, setJustAdded] = useState(false);
+  const [imageLoaded, setImageLoaded] = useState(false);
+  const [imageFailed, setImageFailed] = useState(false);
+
+  useEffect(() => {
+    setImageLoaded(false);
+    setImageFailed(false);
+  }, [product.mainImageUrl]);
 
   const wishlisted = isWishlisted(product.id);
   const outOfStock = product.availability === 'out_of_stock' || product.stockQuantity <= 0;
@@ -65,14 +72,27 @@ export function ProductCard({ product }: ProductCardProps) {
           }}
           className="block h-full w-full"
         >
-          {product.mainImageUrl ? (
-            <img
-              src={product.mainImageUrl}
-              alt={title}
-              loading="lazy"
-              decoding="async"
-              className="h-full w-full object-cover object-center transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-[1.03]"
-            />
+          {product.mainImageUrl && !imageFailed ? (
+            <>
+              {!imageLoaded && (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 animate-pulse bg-[#E3DED3]"
+                />
+              )}
+              <img
+                src={product.mainImageUrl}
+                alt={title}
+                loading="lazy"
+                decoding="async"
+                sizes="(min-width: 1024px) 25vw, (min-width: 640px) 50vw, 100vw"
+                onLoad={() => setImageLoaded(true)}
+                onError={() => setImageFailed(true)}
+                className={`h-full w-full object-cover object-center transition-[transform,opacity] duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-[1.03] ${
+                  imageLoaded ? 'opacity-100' : 'opacity-0'
+                }`}
+              />
+            </>
           ) : (
             <div className="flex h-full w-full flex-col items-center justify-center gap-2 text-[#8A8377]">
               <ImageOff className="h-8 w-8" strokeWidth={1.4} aria-hidden="true" />

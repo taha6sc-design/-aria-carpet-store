@@ -6,6 +6,7 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import { getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth, type DecodedIdToken } from 'firebase-admin/auth';
 import { FieldValue, getFirestore, type Firestore } from 'firebase-admin/firestore';
+import { GoogleGenAI } from '@google/genai';
 
 dotenv.config();
 
@@ -200,7 +201,138 @@ async function requireAdmin(req: Request, res: Response, next: NextFunction): Pr
     return;
   }
 
+  res.locals.adminUid = decoded.uid;
   next();
+}
+
+// ---------------------------------------------------------------------------
+// Server-side Product Translation Helper (Gemini Interactions API)
+// ---------------------------------------------------------------------------
+let cachedGeminiClient: GoogleGenAI | null = null;
+let cachedGeminiKey = '';
+
+function getGeminiClient(): GoogleGenAI | null {
+  const apiKey = (process.env.GEMINI_API_KEY ?? '').trim();
+  if (!apiKey) return null;
+  if (!cachedGeminiClient || cachedGeminiKey !== apiKey) {
+    cachedGeminiKey = apiKey;
+    cachedGeminiClient = new GoogleGenAI({
+      apiKey,
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    });
+  }
+  return cachedGeminiClient;
+}
+
+const translateRateBuckets = new Map<string, number[]>();
+const TRANSLATE_WINDOW_MS = 5 * 60 * 1000;
+const TRANSLATE_MAX_REQUESTS = 30;
+
+function checkTranslateRateLimit(uid: string): boolean {
+  const now = Date.now();
+  const recent = (translateRateBuckets.get(uid) ?? []).filter(
+    (ts) => now - ts < TRANSLATE_WINDOW_MS
+  );
+  if (recent.length >= TRANSLATE_MAX_REQUESTS) {
+    translateRateBuckets.set(uid, recent);
+    return false;
+  }
+  recent.push(now);
+  translateRateBuckets.set(uid, recent);
+  if (translateRateBuckets.size > 200) {
+    for (const [key, list] of translateRateBuckets.entries()) {
+      const fresh = list.filter((ts) => now - ts < TRANSLATE_WINDOW_MS);
+      if (fresh.length === 0) translateRateBuckets.delete(key);
+      else translateRateBuckets.set(key, fresh);
+    }
+  }
+  return true;
+}
+
+const PERSIAN_ARABIC_SCRIPT_RE =
+  /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
+const PERSIAN_ONLY_CHARS_RE = /[\u067E\u0686\u0698\u06AF\u06A9\u06CC\u06F0-\u06F9]/;
+
+interface TranslationPairOutput {
+  en: string;
+  ar: string;
+}
+
+interface ProductTranslationPayload {
+  name: string;
+  description: string;
+  material: string;
+  color: string;
+}
+
+const PRODUCT_FIELD_MAX: Record<keyof ProductTranslationPayload, number> = {
+  name: 160,
+  description: 4000,
+  material: 140,
+  color: 140,
+};
+
+function sanitizeTranslationText(val: unknown, maxLen: number): string {
+  if (typeof val !== 'string') return '';
+  return val.trim().slice(0, maxLen);
+}
+
+function validateTranslatedPair(
+  sourceFa: string,
+  candidate: unknown,
+  maxLen: number
+): TranslationPairOutput | null {
+  if (!sourceFa) {
+    return { en: '', ar: '' };
+  }
+  if (!candidate || typeof candidate !== 'object') return null;
+  const obj = candidate as { en?: unknown; ar?: unknown };
+  const en = sanitizeTranslationText(obj.en, maxLen);
+  const ar = sanitizeTranslationText(obj.ar, maxLen);
+  if (!en || !ar) return null;
+  if (PERSIAN_ARABIC_SCRIPT_RE.test(en)) return null;
+  if (PERSIAN_ONLY_CHARS_RE.test(ar)) return null;
+  return { en, ar };
+}
+
+function classifyGeminiError(err: unknown): { status: number; code: string; message: string } {
+  const rawStatus =
+    typeof err === 'object' && err !== null && 'status' in err
+      ? Number((err as { status?: unknown }).status)
+      : NaN;
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  const lower = msg.toLowerCase();
+
+  if (
+    rawStatus === 429 ||
+    lower.includes('resource_exhausted') ||
+    lower.includes('quota') ||
+    lower.includes('rate limit')
+  ) {
+    return {
+      status: 429,
+      code: 'TRANSLATION_QUOTA_EXCEEDED',
+      message: 'Translation quota or rate limit exceeded. Please try again later.',
+    };
+  }
+  if (
+    rawStatus === 401 ||
+    rawStatus === 403 ||
+    lower.includes('api_key_invalid') ||
+    lower.includes('permission_denied') ||
+    lower.includes('invalid api key')
+  ) {
+    return {
+      status: 502,
+      code: 'TRANSLATION_AUTH_FAILED',
+      message: 'Translation service credentials were rejected by the upstream API.',
+    };
+  }
+  return {
+    status: 502,
+    code: 'TRANSLATION_FAILED',
+    message: 'Translation request failed upstream. Please retry.',
+  };
 }
 
 async function startServer() {
@@ -602,6 +734,172 @@ async function startServer() {
       res.redirect(`/#/track?${refParam}payment=error`);
     }
   });
+
+  // ---------------------------------------------------------------------------
+  // Admin Product Auto-Translation (FA -> EN & AR via Gemini Interactions API)
+  // ---------------------------------------------------------------------------
+  app.post(
+    '/api/admin/translate-product',
+    requireAdmin,
+    express.json({ limit: '32kb' }),
+    async (req, res) => {
+      const adminUid = String(res.locals.adminUid ?? 'admin');
+      if (!checkTranslateRateLimit(adminUid)) {
+        res.status(429).json({
+          error: 'TRANSLATION_RATE_LIMITED',
+          message: 'Too many translation requests. Please wait a moment and try again.',
+        });
+        return;
+      }
+
+      const ai = getGeminiClient();
+      if (!ai) {
+        res.status(503).json({
+          error: 'TRANSLATION_NOT_CONFIGURED',
+          message: 'Server translation service is not configured (missing GEMINI_API_KEY).',
+        });
+        return;
+      }
+
+      const body = req.body;
+      if (!body || typeof body !== 'object') {
+        res.status(400).json({
+          error: 'INVALID_TRANSLATION_PAYLOAD',
+          message: 'Invalid translation request body.',
+        });
+        return;
+      }
+
+      const source: ProductTranslationPayload = {
+        name: sanitizeTranslationText((body as Record<string, unknown>).name, PRODUCT_FIELD_MAX.name),
+        description: sanitizeTranslationText(
+          (body as Record<string, unknown>).description,
+          PRODUCT_FIELD_MAX.description
+        ),
+        material: sanitizeTranslationText(
+          (body as Record<string, unknown>).material,
+          PRODUCT_FIELD_MAX.material
+        ),
+        color: sanitizeTranslationText(
+          (body as Record<string, unknown>).color,
+          PRODUCT_FIELD_MAX.color
+        ),
+      };
+
+      if (!source.name) {
+        res.status(400).json({
+          error: 'FA_NAME_REQUIRED',
+          message: 'Persian carpet name is required for translation.',
+        });
+        return;
+      }
+
+      const pairSchema = {
+        type: 'object',
+        properties: {
+          en: { type: 'string' },
+          ar: { type: 'string' },
+        },
+        required: ['en', 'ar'],
+      };
+
+      try {
+        const interaction = await ai.interactions.create({
+          model: 'gemini-helium',
+          store: false,
+          system_instruction: [
+            'You are a luxury Persian carpet catalog translator for ARIA CARPET.',
+            'Translate each Persian (FA) product field faithfully into natural, refined English (en) and Modern Standard Arabic (ar).',
+            'Rules:',
+            '- For any empty input string "", return "" for both "en" and "ar".',
+            '- Do NOT convert, mention, or invent prices or currencies.',
+            '- In "en", use strictly Latin script (no Persian or Arabic letters).',
+            '- In "ar", use strictly standard Arabic letters (never Persian-specific letters such as پ چ ژ گ ک ی).',
+            '- Keep brand names, product codes, and numeric specs accurate.',
+            '- Preserve concise, editorial luxury tone without adding extra marketing claims.',
+          ].join('\n'),
+          input: JSON.stringify(source),
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: {
+              type: 'object',
+              properties: {
+                name: pairSchema,
+                description: pairSchema,
+                material: pairSchema,
+                color: pairSchema,
+              },
+              required: ['name', 'description', 'material', 'color'],
+            },
+          },
+        });
+
+        const rawJson = interaction.output_text?.trim();
+        if (!rawJson) {
+          res.status(502).json({
+            error: 'TRANSLATION_EMPTY_OUTPUT',
+            message: 'Translation service returned an empty response.',
+          });
+          return;
+        }
+
+        let parsed: Record<string, unknown>;
+        try {
+          parsed = JSON.parse(rawJson) as Record<string, unknown>;
+        } catch {
+          res.status(502).json({
+            error: 'TRANSLATION_INVALID_OUTPUT',
+            message: 'Translation service returned malformed JSON.',
+          });
+          return;
+        }
+
+        const namePair = validateTranslatedPair(source.name, parsed.name, PRODUCT_FIELD_MAX.name);
+        const descriptionPair = validateTranslatedPair(
+          source.description,
+          parsed.description,
+          PRODUCT_FIELD_MAX.description
+        );
+        const materialPair = validateTranslatedPair(
+          source.material,
+          parsed.material,
+          PRODUCT_FIELD_MAX.material
+        );
+        const colorPair = validateTranslatedPair(
+          source.color,
+          parsed.color,
+          PRODUCT_FIELD_MAX.color
+        );
+
+        if (!namePair || !descriptionPair || !materialPair || !colorPair) {
+          res.status(502).json({
+            error: 'TRANSLATION_INVALID_OUTPUT',
+            message: 'Translation output failed completeness or script validation.',
+          });
+          return;
+        }
+
+        res.json({
+          name: namePair,
+          description: descriptionPair,
+          material: materialPair,
+          color: colorPair,
+        });
+      } catch (err) {
+        const classified = classifyGeminiError(err);
+        console.error(
+          'Product translation failed:',
+          classified.code,
+          err instanceof Error ? err.message : 'unknown'
+        );
+        res.status(classified.status).json({
+          error: classified.code,
+          message: classified.message,
+        });
+      }
+    }
+  );
 
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'Endpoint not found.' });

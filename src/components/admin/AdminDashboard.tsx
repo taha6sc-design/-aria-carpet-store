@@ -75,7 +75,14 @@ export function AdminDashboard({ onBackToHome }: AdminDashboardProps) {
     getIdToken,
   } = useAuth();
 
-  const { storeContact, refreshCatalog, refreshStoreContact, refreshHomepageContent } = useStore();
+  const {
+    storeContact,
+    refreshCatalog,
+    upsertCatalogProduct,
+    removeCatalogProduct,
+    refreshStoreContact,
+    refreshHomepageContent,
+  } = useStore();
 
   const [activeTab, setActiveTab] = useState<AdminTabKey>('products');
   const [requests, setRequests] = useState<QuoteRequestRecord[]>([]);
@@ -235,6 +242,28 @@ export function AdminDashboard({ onBackToHome }: AdminDashboardProps) {
     const updated = await ordersService.updateAdminNotesAdmin(order, adminNotes);
     setAdminOrders((prev) => prev.map((row) => (row.id === updated.id ? updated : row)));
   }, []);
+
+  const handleAdminProductSaved = useCallback(
+    (product: Product) => {
+      setAdminProducts((prev) => {
+        const exists = prev.some((item) => item.id === product.id);
+        const next = exists
+          ? prev.map((item) => (item.id === product.id ? product : item))
+          : [product, ...prev];
+        return [...next].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      });
+      upsertCatalogProduct(product);
+    },
+    [upsertCatalogProduct]
+  );
+
+  const handleAdminProductDeleted = useCallback(
+    (productId: string) => {
+      setAdminProducts((prev) => prev.filter((item) => item.id !== productId));
+      removeCatalogProduct(productId);
+    },
+    [removeCatalogProduct]
+  );
 
   useEffect(() => {
     if (isAdmin) {
@@ -562,6 +591,8 @@ export function AdminDashboard({ onBackToHome }: AdminDashboardProps) {
                 error={adminProductsError}
                 onRefresh={loadAdminCatalog}
                 onCatalogChanged={refreshCatalog}
+                onProductSaved={handleAdminProductSaved}
+                onProductDeleted={handleAdminProductDeleted}
               />
             ) : activeTab === 'categories' ? (
               <AdminCategoriesTab

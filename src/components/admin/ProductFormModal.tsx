@@ -1,29 +1,27 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   AlertCircle,
-  ArrowLeft,
-  ArrowRight,
-  ImagePlus,
+  Languages,
   Loader2,
-  RefreshCw,
-  Star,
-  Trash2,
-  Upload,
   X,
 } from 'lucide-react';
 import { useDrawerA11y } from '../../hooks/useDrawerA11y';
+import {
+  normalizeProductImageList,
+  useProductImageUpload,
+} from '../../hooks/useProductImageUpload';
 import { useLocale } from '../../i18n/LocaleContext';
 import type { Locale } from '../../i18n/types';
-import { formatAdminFirestoreError, getFirebaseErrorCode } from '../../lib/firebase';
+import { formatAdminFirestoreError } from '../../lib/firebase';
 import {
   buildProductDocId,
-  deleteProductImageFromStorage,
   inferDimensionCategory,
-  MAX_PRODUCT_IMAGES,
   productsService,
-  uploadProductImage,
-  validateProductImageFile,
 } from '../../services/productsService';
+import {
+  translationService,
+  TranslationServiceError,
+} from '../../services/translationService';
 import type {
   AvailabilityStatus,
   Category,
@@ -31,24 +29,23 @@ import type {
   MaterialCategory,
   Product,
   ProductBadge,
-  ProductImage,
 } from '../../types/commerce';
 import {
   ALL_LOCALES,
   evaluateProductTranslation,
   formatIssueReason,
-  getAdminReferenceText,
   getStringTranslationState,
   LOCALE_SHORT_LABELS,
   tr,
   type FieldTranslationState,
 } from '../../utils/localization';
+import { ProductImageUploader } from './ProductImageUploader';
 import { TranslationStatusBadge } from './TranslationStatusBadge';
 
 interface ProductFormModalProps {
   isOpen: boolean;
   editingProduct: Product | null;
-  categories: Category[];
+  categories?: Category[];
   existingProducts: Product[];
   onClose: () => void;
   onSaved: (product: Product, isNew: boolean) => void;
@@ -133,78 +130,76 @@ export function parseValidatedDecimal(raw: string, max: number): NumericParseRes
   return { ok: true, value };
 }
 
-class UploadValidationError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'UploadValidationError';
+
+function formatTranslationError(err: unknown, locale: Locale): string {
+  if (err instanceof TranslationServiceError) {
+    switch (err.code) {
+      case 'TRANSLATION_NOT_CONFIGURED':
+        return tr(
+          locale,
+          'ترجمه خودکار در سرور فعال نیست (متغیر GEMINI_API_KEY تنظیم نشده). ذخیره محصول متوقف شد؛ برای ثبت دستی می‌توانید گزینه ترجمه خودکار را خاموش کنید.',
+          'Auto-translation is not configured on the server (missing GEMINI_API_KEY). Product save was aborted. Disable Auto-Translate to save manually.',
+          'الترجمة التلقائية غير مفعّلة على الخادم (GEMINI_API_KEY غير مضبوط). أُوقف الحفظ؛ يمكنك إيقاف الترجمة التلقائية للحفظ يدوياً.'
+        );
+      case 'AUTH_REQUIRED':
+      case 'AUTH_FORBIDDEN':
+        return tr(
+          locale,
+          'احراز هویت مدیر برای ترجمه خودکار نامعتبر است. ذخیره محصول متوقف شد؛ لطفاً دوباره وارد حساب مدیر شوید.',
+          'Admin authentication failed for auto-translation. Product save was aborted; please sign in again.',
+          'تعذر التحقق من صلاحية المدير للترجمة التلقائية. أُوقف الحفظ؛ يرجى تسجيل الدخول مجدداً.'
+        );
+      case 'TRANSLATION_QUOTA_EXCEEDED':
+      case 'TRANSLATION_RATE_LIMITED':
+        return tr(
+          locale,
+          'سهمیه یا محدودیت نرخ سرویس ترجمه موقتاً تکمیل شده است. ذخیره محصول متوقف شد؛ کمی بعد دوباره تلاش کنید یا ترجمه خودکار را خاموش کنید.',
+          'Translation quota or rate limit was reached. Product save was aborted; retry shortly or disable Auto-Translate.',
+          'تم بلوغ حد طلبات خدمة الترجمة مؤقتاً. أُوقف الحفظ؛ أعد المحاولة لاحقاً أو أوقف الترجمة التلقائية.'
+        );
+      case 'TRANSLATION_AUTH_FAILED':
+        return tr(
+          locale,
+          'کلید سرویس ترجمه در سرور پذیرفته نشد. ذخیره محصول متوقف شد؛ تنظیمات سرور را بررسی کنید.',
+          'Translation API credentials were rejected by the upstream service. Product save was aborted; check server settings.',
+          'تم رفض بيانات اعتماد خدمة الترجمة على الخادم. أُوقف الحفظ؛ يرجى مراجعة إعدادات الخادم.'
+        );
+      case 'TRANSLATION_TIMEOUT':
+      case 'TRANSLATION_NETWORK_ERROR':
+        return tr(
+          locale,
+          'ارتباط با سرویس ترجمه خودکار برقرار نشد یا زمان آن به پایان رسید. ذخیره محصول متوقف شد؛ اتصال را بررسی و دوباره تلاش کنید.',
+          'Could not reach the translation service or the request timed out. Product save was aborted; please retry.',
+          'تعذر الاتصال بخدمة الترجمة أو انتهت المهلة. أُوقف الحفظ؛ يرجى إعادة المحاولة.'
+        );
+      case 'TRANSLATION_INVALID_OUTPUT':
+      case 'TRANSLATION_EMPTY_OUTPUT':
+        return tr(
+          locale,
+          'پاسخ ترجمه خودکار کامل یا معتبر نبود. برای جلوگیری از ذخیره متن ناقص، ثبت محصول متوقف شد؛ دوباره تلاش کنید یا ترجمه خودکار را خاموش کنید.',
+          'Auto-translation returned incomplete or invalid output. Product save was aborted to prevent partial translations; retry or disable Auto-Translate.',
+          'أعادت الترجمة التلقائية نتيجة غير مكتملة أو غير صالحة. أُوقف الحفظ لتجنب النصوص الناقصة؛ أعد المحاولة أو أوقف الترجمة التلقائية.'
+        );
+      default:
+        return tr(
+          locale,
+          'ترجمه خودکار با خطا مواجه شد و ذخیره محصول متوقف گردید. دوباره تلاش کنید یا گزینه ترجمه خودکار را خاموش کنید.',
+          'Auto-translation failed and product save was aborted. Please retry or disable Auto-Translate.',
+          'فشلت الترجمة التلقائية وأُوقف حفظ المنتج. يرجى المحاولة مجدداً أو إيقاف الترجمة التلقائية.'
+        );
+    }
   }
-}
-
-function formatStorageUploadError(err: unknown, locale: Locale, action: 'upload' | 'replace'): string {
-  if (err instanceof UploadValidationError) {
-    return err.message;
-  }
-
-  const code = getFirebaseErrorCode(err);
-  const suffix = code ? ` (${code})` : '';
-
-  if (code === 'storage/unauthorized' || code === 'storage/unauthenticated') {
-    return `${tr(
-      locale,
-      'آپلود تصویر مجاز نشد. لطفاً وضعیت ورود مدیر و تنظیمات دسترسی فضای ذخیره‌سازی را بررسی کنید.',
-      'Image upload was denied. Please verify admin sign-in status and storage permissions.',
-      'رُفض رفع الصورة. يرجى التحقق من تسجيل دخول المدير وصلاحيات مساحة التخزين.'
-    )}${suffix}`;
-  }
-
-  if (code === 'storage/quota-exceeded') {
-    return `${tr(
-      locale,
-      'سهمیه فضای ذخیره‌سازی تصاویر پر شده است.',
-      'Image storage quota has been exceeded.',
-      'تم تجاوز حصة مساحة تخزين الصور.'
-    )}${suffix}`;
-  }
-
-  if (code === 'storage/retry-limit-exceeded') {
-    return `${tr(
-      locale,
-      'زمان بارگذاری تصویر به پایان رسید. اتصال اینترنت را بررسی کنید و دوباره تلاش کنید.',
-      'Image upload timed out. Please check your connection and try again.',
-      'انتهت مهلة رفع الصورة. يرجى التحقق من الاتصال والمحاولة مجدداً.'
-    )}${suffix}`;
-  }
-
-  if (code === 'storage/canceled') {
-    return `${tr(
-      locale,
-      'بارگذاری تصویر لغو شد.',
-      'Image upload was canceled.',
-      'تم إلغاء رفع الصورة.'
-    )}${suffix}`;
-  }
-
-  if (action === 'replace') {
-    return `${tr(
-      locale,
-      'خطا در جایگزینی تصویر. لطفاً دوباره تلاش کنید.',
-      'Failed to replace image. Please try again.',
-      'فشل استبدال الصورة. يرجى المحاولة مرة أخرى.'
-    )}${suffix}`;
-  }
-
-  return `${tr(
+  return tr(
     locale,
-    'خطا در بارگذاری تصویر. لطفاً دوباره تلاش کنید.',
-    'Image upload failed. Please try again.',
-    'فشل رفع الصورة. يرجى المحاولة مرة أخرى.'
-  )}${suffix}`;
+    'ترجمه خودکار با خطای غیرمنتظره مواجه شد و ذخیره محصول متوقف گردید.',
+    'Unexpected auto-translation error occurred. Product save was aborted.',
+    'حدث خطأ غير متوقع في الترجمة التلقائية وأُوقف حفظ المنتج.'
+  );
 }
 
 export function ProductFormModal({
   isOpen,
   editingProduct,
-  categories,
   existingProducts,
   onClose,
   onSaved,
@@ -212,22 +207,17 @@ export function ProductFormModal({
   const { locale, dir } = useLocale();
 
   const modalRef = useRef<HTMLElement | null>(null);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const replaceInputRef = useRef<HTMLInputElement | null>(null);
-  const sessionUploadedPathsRef = useRef<string[]>([]);
   const initializedSessionRef = useRef<string | null>(null);
-  const needsDefaultCategoryRef = useRef(false);
-  const [replacingIndex, setReplacingIndex] = useState<number | null>(null);
+  const initialSnapshotRef = useRef<string>('');
 
   const [draftProductId, setDraftProductId] = useState('');
+  const [autoTranslate, setAutoTranslate] = useState(true);
   const [langTab, setLangTab] = useState<'fa' | 'en' | 'ar'>('fa');
 
   const [nameFa, setNameFa] = useState('');
   const [nameEn, setNameEn] = useState('');
   const [nameAr, setNameAr] = useState('');
   const [sku, setSku] = useState('');
-  const [categoryId, setCategoryId] = useState('');
-  const [subcategoryId, setSubcategoryId] = useState('');
   const [descFa, setDescFa] = useState('');
   const [descEn, setDescEn] = useState('');
   const [descAr, setDescAr] = useState('');
@@ -252,23 +242,112 @@ export function ProductFormModal({
   const [isActive, setIsActive] = useState(true);
   const [badge, setBadge] = useState<ProductBadge>('none');
   const [discountLabel, setDiscountLabel] = useState('');
-  const [images, setImages] = useState<ProductImage[]>([]);
-  const [removedStoragePaths, setRemovedStoragePaths] = useState<string[]>([]);
 
-  const [uploading, setUploading] = useState(false);
+  const [translating, setTranslating] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+
+  const altFallbackRef = useRef('');
+  altFallbackRef.current = nameFa.trim() || nameEn.trim() || sku.trim();
+
+  const imageUpload = useProductImageUpload({
+    productId: draftProductId,
+    locale,
+    getAltText: useCallback(() => altFallbackRef.current, []),
+  });
+
+  const isUploading = imageUpload.isUploading;
+  const isBusy = saving || translating || isUploading;
+  const effectiveLangTab: 'fa' | 'en' | 'ar' = autoTranslate ? 'fa' : langTab;
+
+  const currentSnapshot = useMemo(
+    () =>
+      JSON.stringify({
+        nameFa,
+        nameEn,
+        nameAr,
+        sku,
+        descFa,
+        descEn,
+        descAr,
+        materialFa,
+        materialEn,
+        materialAr,
+        materialCategory,
+        colorFa,
+        colorEn,
+        colorAr,
+        pattern,
+        reedCount,
+        density,
+        dimensionsLabel,
+        widthCm,
+        lengthCm,
+        dimensionCategory,
+        priceToman,
+        priceUsd,
+        stockQuantity,
+        availability,
+        isActive,
+        badge,
+        discountLabel,
+      }),
+    [
+      nameFa,
+      nameEn,
+      nameAr,
+      sku,
+      descFa,
+      descEn,
+      descAr,
+      materialFa,
+      materialEn,
+      materialAr,
+      materialCategory,
+      colorFa,
+      colorEn,
+      colorAr,
+      pattern,
+      reedCount,
+      density,
+      dimensionsLabel,
+      widthCm,
+      lengthCm,
+      dimensionCategory,
+      priceToman,
+      priceUsd,
+      stockQuantity,
+      availability,
+      isActive,
+      badge,
+      discountLabel,
+    ]
+  );
+
+  const isDirty =
+    imageUpload.dirty ||
+    (initialSnapshotRef.current !== '' && currentSnapshot !== initialSnapshotRef.current);
+
+  const isDirtyRef = useRef(isDirty);
+  isDirtyRef.current = isDirty;
+
+  const performDiscardAndClose = useCallback(() => {
+    imageUpload.discardSessionUploads();
+    setConfirmDiscard(false);
+    onClose();
+  }, [imageUpload, onClose]);
 
   const handleCancelOrClose = useCallback(() => {
-    if (saving) return;
-    const orphanPaths = [...sessionUploadedPathsRef.current];
-    sessionUploadedPathsRef.current = [];
-    if (orphanPaths.length > 0) {
-      void Promise.all(orphanPaths.map((p) => deleteProductImageFromStorage(p)));
+    if (saving || translating || imageUpload.isUploading) return;
+    if (isDirtyRef.current) {
+      setConfirmDiscard(true);
+      return;
     }
+    imageUpload.discardSessionUploads();
+    setConfirmDiscard(false);
     onClose();
-  }, [saving, onClose]);
+  }, [saving, translating, imageUpload, onClose]);
 
   useDrawerA11y({
     isOpen,
@@ -276,25 +355,6 @@ export function ProductFormModal({
     containerRef: modalRef,
     initialFocusRef: modalRef,
   });
-
-  const mainCategories = useMemo(
-    () =>
-      categories
-        .filter((c) => !c.parentId)
-        .sort((a, b) => a.sortOrder - b.sortOrder),
-    [categories]
-  );
-
-  const mainCategoriesRef = useRef(mainCategories);
-  mainCategoriesRef.current = mainCategories;
-
-  const subCategories = useMemo(
-    () =>
-      categories
-        .filter((c) => c.parentId === categoryId)
-        .sort((a, b) => a.sortOrder - b.sortOrder),
-    [categories, categoryId]
-  );
 
   const translationReport = useMemo(
     () =>
@@ -343,14 +403,18 @@ export function ProductFormModal({
   );
 
   const activeNameState = getStringTranslationState(
-    langTab === 'fa' ? nameFa : langTab === 'en' ? nameEn : nameAr,
-    langTab
+    effectiveLangTab === 'fa' ? nameFa : effectiveLangTab === 'en' ? nameEn : nameAr,
+    effectiveLangTab
   );
+
+  const resetUploadSessionRef = useRef(imageUpload.resetForSession);
+  resetUploadSessionRef.current = imageUpload.resetForSession;
 
   useEffect(() => {
     if (!isOpen) {
       initializedSessionRef.current = null;
-      needsDefaultCategoryRef.current = false;
+      initialSnapshotRef.current = '';
+      setConfirmDiscard(false);
       return;
     }
 
@@ -361,20 +425,24 @@ export function ProductFormModal({
     initializedSessionRef.current = sessionKey;
 
     setError(null);
-    setUploadError(null);
-    setRemovedStoragePaths([]);
-    sessionUploadedPathsRef.current = [];
+    setConfirmDiscard(false);
+    setTranslating(false);
+    setAutoTranslate(true);
     setLangTab('fa');
 
     if (editingProduct) {
-      needsDefaultCategoryRef.current = false;
+      const nextWidth = editingProduct.widthCm ? String(editingProduct.widthCm) : '';
+      const nextLength = editingProduct.lengthCm ? String(editingProduct.lengthCm) : '';
+      const nextToman = editingProduct.priceToman > 0 ? String(editingProduct.priceToman) : '';
+      const nextUsd = editingProduct.priceUsd > 0 ? String(editingProduct.priceUsd) : '';
+      const nextStock = String(editingProduct.stockQuantity);
+      const nextBadge = editingProduct.badge || (editingProduct.featured ? 'featured' : 'none');
+
       setDraftProductId(editingProduct.id);
       setNameFa(editingProduct.name.fa);
       setNameEn(editingProduct.name.en);
       setNameAr(editingProduct.name.ar);
       setSku(editingProduct.sku);
-      setCategoryId(editingProduct.categoryId);
-      setSubcategoryId(editingProduct.subcategoryId);
       setDescFa(editingProduct.description.fa);
       setDescEn(editingProduct.description.en);
       setDescAr(editingProduct.description.ar);
@@ -389,27 +457,56 @@ export function ProductFormModal({
       setReedCount(editingProduct.reedCount);
       setDensity(editingProduct.density);
       setDimensionsLabel(editingProduct.dimensionsLabel);
-      setWidthCm(editingProduct.widthCm ? String(editingProduct.widthCm) : '');
-      setLengthCm(editingProduct.lengthCm ? String(editingProduct.lengthCm) : '');
+      setWidthCm(nextWidth);
+      setLengthCm(nextLength);
       setDimensionCategory(editingProduct.dimensionCategory);
-      setPriceToman(editingProduct.priceToman > 0 ? String(editingProduct.priceToman) : '');
-      setPriceUsd(editingProduct.priceUsd > 0 ? String(editingProduct.priceUsd) : '');
-      setStockQuantity(String(editingProduct.stockQuantity));
+      setPriceToman(nextToman);
+      setPriceUsd(nextUsd);
+      setStockQuantity(nextStock);
       setAvailability(editingProduct.availability);
       setIsActive(editingProduct.isActive);
-      setBadge(editingProduct.badge || (editingProduct.featured ? 'featured' : 'none'));
+      setBadge(nextBadge);
       setDiscountLabel(editingProduct.discountLabel);
-      setImages([...editingProduct.images].sort((a, b) => a.sortOrder - b.sortOrder));
+
+      initialSnapshotRef.current = JSON.stringify({
+        nameFa: editingProduct.name.fa,
+        nameEn: editingProduct.name.en,
+        nameAr: editingProduct.name.ar,
+        sku: editingProduct.sku,
+        descFa: editingProduct.description.fa,
+        descEn: editingProduct.description.en,
+        descAr: editingProduct.description.ar,
+        materialFa: editingProduct.material.fa,
+        materialEn: editingProduct.material.en,
+        materialAr: editingProduct.material.ar,
+        materialCategory: editingProduct.materialCategory,
+        colorFa: editingProduct.color.fa,
+        colorEn: editingProduct.color.en,
+        colorAr: editingProduct.color.ar,
+        pattern: editingProduct.pattern,
+        reedCount: editingProduct.reedCount,
+        density: editingProduct.density,
+        dimensionsLabel: editingProduct.dimensionsLabel,
+        widthCm: nextWidth,
+        lengthCm: nextLength,
+        dimensionCategory: editingProduct.dimensionCategory,
+        priceToman: nextToman,
+        priceUsd: nextUsd,
+        stockQuantity: nextStock,
+        availability: editingProduct.availability,
+        isActive: editingProduct.isActive,
+        badge: nextBadge,
+        discountLabel: editingProduct.discountLabel,
+      });
+
+      resetUploadSessionRef.current(editingProduct.images, editingProduct.id);
     } else {
-      const defaultCategoryId = mainCategoriesRef.current[0]?.id ?? '';
-      needsDefaultCategoryRef.current = !defaultCategoryId;
-      setDraftProductId(buildProductDocId());
+      const nextId = buildProductDocId();
+      setDraftProductId(nextId);
       setNameFa('');
       setNameEn('');
       setNameAr('');
       setSku('');
-      setCategoryId(defaultCategoryId);
-      setSubcategoryId('');
       setDescFa('');
       setDescEn('');
       setDescAr('');
@@ -434,181 +531,46 @@ export function ProductFormModal({
       setIsActive(true);
       setBadge('none');
       setDiscountLabel('');
-      setImages([]);
+
+      initialSnapshotRef.current = JSON.stringify({
+        nameFa: '',
+        nameEn: '',
+        nameAr: '',
+        sku: '',
+        descFa: '',
+        descEn: '',
+        descAr: '',
+        materialFa: '',
+        materialEn: '',
+        materialAr: '',
+        materialCategory: 'wool',
+        colorFa: '',
+        colorEn: '',
+        colorAr: '',
+        pattern: '',
+        reedCount: '',
+        density: '',
+        dimensionsLabel: '',
+        widthCm: '',
+        lengthCm: '',
+        dimensionCategory: 'medium',
+        priceToman: '',
+        priceUsd: '',
+        stockQuantity: '1',
+        availability: 'in_stock',
+        isActive: true,
+        badge: 'none',
+        discountLabel: '',
+      });
+
+      resetUploadSessionRef.current([], nextId);
     }
   }, [isOpen, editingProduct]);
 
-  useEffect(() => {
-    if (!isOpen || editingProduct || !needsDefaultCategoryRef.current) return;
-    if (mainCategories.length > 0) {
-      setCategoryId((prev) => prev || mainCategories[0].id);
-      needsDefaultCategoryRef.current = false;
-    }
-  }, [isOpen, editingProduct, mainCategories]);
-
-  useEffect(() => {
-    if (!categoryId) {
-      setSubcategoryId('');
-      return;
-    }
-    const validSubs = categories.filter((c) => c.parentId === categoryId);
-    if (subcategoryId && !validSubs.some((s) => s.id === subcategoryId)) {
-      setSubcategoryId('');
-    }
-  }, [categoryId, categories, subcategoryId]);
-
-  const handleUploadFiles = async (event: ChangeEvent<HTMLInputElement>) => {
-    const fileList = event.target.files;
-    event.target.value = '';
-    if (!fileList || fileList.length === 0) return;
-
-    setUploadError(null);
-    const remaining = MAX_PRODUCT_IMAGES - images.length;
-    if (remaining <= 0) {
-      setUploadError(
-        tr(
-          locale,
-          `حداکثر ${MAX_PRODUCT_IMAGES} تصویر برای هر فرش مجاز است.`,
-          `Maximum ${MAX_PRODUCT_IMAGES} images allowed per carpet.`,
-          `الحد الأقصى هو ${MAX_PRODUCT_IMAGES} صورة لكل سجادة.`
-        )
-      );
-      return;
-    }
-
-    const files = Array.from(fileList).slice(0, remaining);
-    setUploading(true);
-    try {
-      const uploaded: ProductImage[] = [];
-      for (const file of files) {
-        const check = validateProductImageFile(file);
-        if (check === 'INVALID_IMAGE_TYPE') {
-          throw new UploadValidationError(
-            tr(
-              locale,
-              'فقط فرمت‌های JPG، PNG و WEBP مجاز هستند.',
-              'Only JPG, PNG, and WEBP images are allowed.',
-              'تُقبل فقط صيغ JPG و PNG و WEBP.'
-            )
-          );
-        }
-        if (check === 'INVALID_IMAGE_SIZE') {
-          throw new UploadValidationError(
-            tr(
-              locale,
-              'حجم هر تصویر نباید بیشتر از ۵ مگابایت باشد.',
-              'Each image must be 5 MB or smaller.',
-              'يجب ألا يتجاوز حجم كل صورة 5 ميجابايت.'
-            )
-          );
-        }
-        const img = await uploadProductImage(draftProductId, file, nameEn || sku || file.name);
-        if (img.storagePath) {
-          sessionUploadedPathsRef.current.push(img.storagePath);
-        }
-        uploaded.push(img);
-      }
-
-      setImages((prev) => {
-        const combined = [...prev, ...uploaded];
-        const hasPrimary = combined.some((i) => i.isPrimary);
-        return combined.map((item, idx) => ({
-          ...item,
-          sortOrder: idx,
-          isPrimary: hasPrimary ? item.isPrimary : idx === 0,
-        }));
-      });
-    } catch (err) {
-      setUploadError(formatStorageUploadError(err, locale, 'upload'));
-    } finally {
-      setUploading(false);
-    }
-  };
-
-  const handleReplaceFile = async (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = '';
-    const idx = replacingIndex;
-    setReplacingIndex(null);
-    if (!file || idx === null) return;
-
-    setUploadError(null);
-    setUploading(true);
-    try {
-      const check = validateProductImageFile(file);
-      if (check) {
-        throw new UploadValidationError(
-          check === 'INVALID_IMAGE_TYPE'
-            ? tr(
-                locale,
-                'فقط فرمت‌های JPG، PNG و WEBP مجاز هستند.',
-                'Only JPG, PNG, and WEBP images are allowed.',
-                'تُقبل فقط صيغ JPG و PNG و WEBP.'
-              )
-            : tr(
-                locale,
-                'حجم تصویر نباید بیشتر از ۵ مگابایت باشد.',
-                'Image must be 5 MB or smaller.',
-                'يجب ألا يتجاوز حجم الصورة 5 ميجابايت.'
-              )
-        );
-      }
-      const nextImg = await uploadProductImage(draftProductId, file, nameEn || sku || file.name);
-      if (nextImg.storagePath) {
-        sessionUploadedPathsRef.current.push(nextImg.storagePath);
-      }
-      const oldImg = images[idx];
-      if (oldImg?.storagePath) {
-        setRemovedStoragePaths((prev) => [...prev, oldImg.storagePath]);
-      }
-      setImages((prev) =>
-        prev.map((item, i) =>
-          i === idx ? { ...nextImg, sortOrder: idx, isPrimary: item.isPrimary } : item
-        )
-      );
-    } catch (err) {
-      setUploadError(formatStorageUploadError(err, locale, 'replace'));
-    } finally {
-      setUploading(false);
-    }
-  };
-
-  const setPrimaryImage = (idx: number) => {
-    setImages((prev) => prev.map((img, i) => ({ ...img, isPrimary: i === idx })));
-  };
-
-  const moveImage = (idx: number, direction: -1 | 1) => {
-    const target = idx + direction;
-    if (target < 0 || target >= images.length) return;
-    setImages((prev) => {
-      const copy = [...prev];
-      const temp = copy[idx];
-      copy[idx] = copy[target];
-      copy[target] = temp;
-      return copy.map((img, i) => ({ ...img, sortOrder: i }));
-    });
-  };
-
-  const removeImage = (idx: number) => {
-    const removed = images[idx];
-    if (removed?.storagePath) {
-      setRemovedStoragePaths((prev) => [...prev, removed.storagePath]);
-    }
-    setImages((prev) => {
-      const remaining = prev.filter((_, i) => i !== idx);
-      if (remaining.length === 0) return [];
-      const hasPrimary = remaining.some((i) => i.isPrimary);
-      return remaining.map((img, i) => ({
-        ...img,
-        sortOrder: i,
-        isPrimary: hasPrimary ? img.isPrimary : i === 0,
-      }));
-    });
-  };
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (saving || uploading) return;
+    if (saving || translating || isUploading) return;
     setError(null);
 
     if (!nameFa.trim()) {
@@ -631,18 +593,6 @@ export function ProductFormModal({
           'کد اختصاصی محصول (حداقل ۲ کاراکتر) الزامی است.',
           'SKU (min 2 characters) is required.',
           'رمز المنتج (حرفان على الأقل) مطلوب.'
-        )
-      );
-      return;
-    }
-
-    if (!categoryId) {
-      setError(
-        tr(
-          locale,
-          'انتخاب دسته‌بندی اصلی الزامی است. ابتدا در تب «مدیریت دسته‌بندی‌ها» دسته‌بندی بسازید.',
-          'Main category is required. Create categories first in Category Management.',
-          'اختيار الفئة الرئيسية مطلوب. يرجى إنشاء الفئات أولاً.'
         )
       );
       return;
@@ -830,21 +780,54 @@ export function ProductFormModal({
     const parsedStock = stockResult.value;
     const wCm = widthResult.value;
     const lCm = lengthResult.value;
-    const primaryImg = images.find((i) => i.isPrimary) ?? images[0];
+    const normalizedImages = normalizeProductImageList(imageUpload.images);
+    const primaryImg = normalizedImages[0];
+
+    let nextName = { fa: nameFa.trim(), en: nameEn.trim(), ar: nameAr.trim() };
+    let nextDesc = { fa: descFa.trim(), en: descEn.trim(), ar: descAr.trim() };
+    let nextMaterial = { fa: materialFa.trim(), en: materialEn.trim(), ar: materialAr.trim() };
+    let nextColor = { fa: colorFa.trim(), en: colorEn.trim(), ar: colorAr.trim() };
+
+    if (autoTranslate) {
+      setTranslating(true);
+      try {
+        const translated = await translationService.translateProductFromFa({
+          name: nextName.fa,
+          description: nextDesc.fa,
+          material: nextMaterial.fa,
+          color: nextColor.fa,
+        });
+        nextName = { fa: nextName.fa, en: translated.name.en, ar: translated.name.ar };
+        nextDesc = { fa: nextDesc.fa, en: translated.description.en, ar: translated.description.ar };
+        nextMaterial = { fa: nextMaterial.fa, en: translated.material.en, ar: translated.material.ar };
+        nextColor = { fa: nextColor.fa, en: translated.color.en, ar: translated.color.ar };
+        setNameEn(nextName.en);
+        setNameAr(nextName.ar);
+        setDescEn(nextDesc.en);
+        setDescAr(nextDesc.ar);
+        setMaterialEn(nextMaterial.en);
+        setMaterialAr(nextMaterial.ar);
+        setColorEn(nextColor.en);
+        setColorAr(nextColor.ar);
+      } catch (err) {
+        setError(formatTranslationError(err, locale));
+        setTranslating(false);
+        return;
+      }
+      setTranslating(false);
+    }
 
     setSaving(true);
     try {
       const input = {
         sku: sku.trim(),
-        categoryId,
-        subcategoryId,
-        name: { fa: nameFa.trim(), en: nameEn.trim(), ar: nameAr.trim() },
-        description: { fa: descFa.trim(), en: descEn.trim(), ar: descAr.trim() },
+        name: nextName,
+        description: nextDesc,
         mainImageUrl: primaryImg?.url ?? '',
-        images,
-        material: { fa: materialFa.trim(), en: materialEn.trim(), ar: materialAr.trim() },
+        images: normalizedImages,
+        material: nextMaterial,
         materialCategory,
-        color: { fa: colorFa.trim(), en: colorEn.trim(), ar: colorAr.trim() },
+        color: nextColor,
         pattern: pattern.trim(),
         reedCount: reedCount.trim(),
         density: density.trim(),
@@ -866,8 +849,8 @@ export function ProductFormModal({
         ? await productsService.update(editingProduct.id, input, editingProduct, existingProducts)
         : await productsService.create(draftProductId, input, existingProducts);
 
-      sessionUploadedPathsRef.current = [];
-      await Promise.all(removedStoragePaths.map((p) => deleteProductImageFromStorage(p)));
+      await imageUpload.commitSession();
+      setConfirmDiscard(false);
 
       onSaved(saved, !editingProduct);
       onClose();
@@ -945,92 +928,166 @@ export function ProductFormModal({
           <button
             type="button"
             onClick={handleCancelOrClose}
+            disabled={isBusy}
             aria-label={tr(locale, 'بستن', 'Close', 'إغلاق')}
-            className="inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center border border-[#D6D1C6] bg-[#FFFFFF] text-[#141413] hover:border-[#141413]"
+            className="inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center border border-[#D6D1C6] bg-[#FFFFFF] text-[#141413] hover:border-[#141413] disabled:opacity-50"
           >
             <X className="h-5 w-5" strokeWidth={1.6} />
           </button>
         </div>
 
         <form onSubmit={handleSubmit} noValidate className="flex-1 space-y-8 p-6 sm:p-8">
-          {/* Live Trilingual Sync Summary */}
-          <div className="space-y-2.5 border border-[#D6D1C6] bg-[#FFFFFF] p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-[12px] font-semibold text-[#141413]">
-                {tr(
-                  locale,
-                  'وضعیت هماهنگی سه‌زبانه این محصول',
-                  'Trilingual Sync Status',
-                  'حالة المزامنة ثلاثية اللغات'
-                )}
-              </span>
-              <TranslationStatusBadge report={translationReport} />
+          {/* Auto-Translate Toggle */}
+          <div className="flex flex-wrap items-center justify-between gap-4 border border-[#D6D1C6] bg-[#FFFFFF] p-4">
+            <div className="flex min-w-0 items-start gap-3">
+              <Languages className="mt-0.5 h-5 w-5 shrink-0 text-[#7B6343]" strokeWidth={1.6} aria-hidden="true" />
+              <div className="min-w-0">
+                <span className="block text-[13px] font-semibold text-[#141413]">
+                  {tr(
+                    locale,
+                    'ترجمه خودکار (EN و AR)',
+                    'Auto-Translate (EN & AR)',
+                    'الترجمة التلقائية (EN و AR)'
+                  )}
+                </span>
+                <p className="mt-0.5 text-[11px] leading-[1.6] text-[#6B655B]">
+                  {autoTranslate
+                    ? tr(
+                        locale,
+                        'فقط متن‌های فارسی وارد می‌شوند و هنگام ثبت محصول به انگلیسی و عربی ترجمه خواهند شد. قیمت تومان و دلار کاملاً مستقل می‌مانند.',
+                        'Only Persian (FA) copy is required and will be translated to EN and AR on submit. Toman and USD pricing remain independent.',
+                        'يُطلب النص الفارسي فقط وتُترجم الحقول إلى الإنجليزية والعربية عند الحفظ. يظل سعرا التومان والدولار مستقلين تماماً.'
+                      )
+                    : tr(
+                        locale,
+                        'ترجمه خودکار خاموش است. می‌توانید متن‌های فارسی، انگلیسی و عربی را به‌صورت دستی وارد یا ویرایش کنید.',
+                        'Auto-translate is off. Enter or edit FA, EN, and AR copy manually.',
+                        'الترجمة التلقائية متوقفة. يمكنك إدخال أو تعديل النصوص الفارسية والإنجليزية والعربية يدوياً.'
+                      )}
+                </p>
+              </div>
             </div>
-
-            {translationReport.issues.length > 0 && (
-              <ul className="list-disc space-y-1 border-t border-[#EFECE6] pt-2.5 ps-4 text-[11px] leading-[1.6] text-[#6B5335]">
-                {translationReport.issues.map((issue, idx) => (
-                  <li key={`${issue.field}-${issue.locale}-${idx}`}>
-                    <button
-                      type="button"
-                      onClick={() => setLangTab(issue.locale)}
-                      className="cursor-pointer underline decoration-[#9C815D]/60 underline-offset-2 hover:text-[#141413]"
-                    >
-                      {formatIssueReason(issue, locale)}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
+            <button
+              id="pf-auto-translate"
+              type="button"
+              role="switch"
+              aria-checked={autoTranslate}
+              aria-label={tr(
+                locale,
+                'ترجمه خودکار (EN و AR)',
+                'Auto-Translate (EN & AR)',
+                'الترجمة التلقائية (EN و AR)'
+              )}
+              disabled={saving || translating}
+              onClick={() => {
+                setAutoTranslate((prev) => {
+                  const next = !prev;
+                  if (next) setLangTab('fa');
+                  return next;
+                });
+              }}
+              className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center border transition-colors disabled:opacity-50 ${
+                autoTranslate
+                  ? 'border-[#141413] bg-[#141413]'
+                  : 'border-[#BFB8AA] bg-[#ECE9E2]'
+              }`}
+            >
+              <span
+                className={`inline-block h-5 w-5 bg-[#FFFFFF] transition-transform ${
+                  autoTranslate
+                    ? dir === 'rtl'
+                      ? '-translate-x-6'
+                      : 'translate-x-6'
+                    : dir === 'rtl'
+                      ? '-translate-x-1'
+                      : 'translate-x-1'
+                }`}
+              />
+            </button>
           </div>
 
-          {/* 1. Core Identity & Category */}
+          {/* Live Trilingual Sync Summary (manual mode only) */}
+          {!autoTranslate && (
+            <div className="space-y-2.5 border border-[#D6D1C6] bg-[#FFFFFF] p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[12px] font-semibold text-[#141413]">
+                  {tr(
+                    locale,
+                    'وضعیت هماهنگی سه‌زبانه این محصول',
+                    'Trilingual Sync Status',
+                    'حالة المزامنة ثلاثية اللغات'
+                  )}
+                </span>
+                <TranslationStatusBadge report={translationReport} />
+              </div>
+
+              {translationReport.issues.length > 0 && (
+                <ul className="list-disc space-y-1 border-t border-[#EFECE6] pt-2.5 ps-4 text-[11px] leading-[1.6] text-[#6B5335]">
+                  {translationReport.issues.map((issue, idx) => (
+                    <li key={`${issue.field}-${issue.locale}-${idx}`}>
+                      <button
+                        type="button"
+                        onClick={() => setLangTab(issue.locale)}
+                        className="cursor-pointer underline decoration-[#9C815D]/60 underline-offset-2 hover:text-[#141413]"
+                      >
+                        {formatIssueReason(issue, locale)}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+
+          {/* 1. Core Identity */}
           <section className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E5E1D8] pb-2.5">
               <h3 className="text-[14px] font-semibold text-[#141413]">
                 {tr(
                   locale,
-                  '۱. اطلاعات پایه و دسته‌بندی',
-                  '1. Basic Information & Category',
-                  '١. المعلومات الأساسية والفئة'
+                  '۱. اطلاعات پایه',
+                  '1. Basic Information',
+                  '١. المعلومات الأساسية'
                 )}
               </h3>
-              <div className="flex items-center gap-1 bg-[#ECE9E2] p-0.5">
-                {ALL_LOCALES.map((code) => {
-                  const st = translationReport.localeStates[code];
-                  return (
-                    <button
-                      key={code}
-                      type="button"
-                      onClick={() => setLangTab(code)}
-                      className={`inline-flex cursor-pointer items-center gap-1.5 px-3 py-1 text-[11px] font-medium transition-colors ${
-                        langTab === code
-                          ? 'bg-[#FFFFFF] text-[#141413]'
-                          : 'text-[#58554F] hover:text-[#141413]'
-                      }`}
-                    >
-                      <span
-                        className={`inline-block h-1.5 w-1.5 shrink-0 ${TAB_DOT_COLOR[st]}`}
-                        aria-hidden="true"
-                      />
-                      <span>
-                        {code === 'fa'
-                          ? 'فارسی *'
-                          : code === 'en'
-                            ? 'English'
-                            : 'العربية'}
-                      </span>
-                      <span className="text-[9px] text-[#7A7368]">
-                        {LOCALE_SHORT_LABELS[code]}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
+              {!autoTranslate && (
+                <div className="flex items-center gap-1 bg-[#ECE9E2] p-0.5">
+                  {ALL_LOCALES.map((code) => {
+                    const st = translationReport.localeStates[code];
+                    return (
+                      <button
+                        key={code}
+                        type="button"
+                        onClick={() => setLangTab(code)}
+                        className={`inline-flex cursor-pointer items-center gap-1.5 px-3 py-1 text-[11px] font-medium transition-colors ${
+                          effectiveLangTab === code
+                            ? 'bg-[#FFFFFF] text-[#141413]'
+                            : 'text-[#58554F] hover:text-[#141413]'
+                        }`}
+                      >
+                        <span
+                          className={`inline-block h-1.5 w-1.5 shrink-0 ${TAB_DOT_COLOR[st]}`}
+                          aria-hidden="true"
+                        />
+                        <span>
+                          {code === 'fa'
+                            ? 'فارسی *'
+                            : code === 'en'
+                              ? 'English'
+                              : 'العربية'}
+                        </span>
+                        <span className="text-[9px] text-[#7A7368]">
+                          {LOCALE_SHORT_LABELS[code]}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              {langTab === 'fa' && (
+              {effectiveLangTab === 'fa' && (
                 <div className="sm:col-span-2">
                   <label htmlFor="pf-name-fa" className={labelClass}>
                     نام فرش (فارسی) <span className="text-[#9C815D]">*</span>
@@ -1048,7 +1105,7 @@ export function ProductFormModal({
                   />
                 </div>
               )}
-              {langTab === 'en' && (
+              {effectiveLangTab === 'en' && (
                 <div className="sm:col-span-2">
                   <label htmlFor="pf-name-en" className={labelClass}>
                     Carpet Name (English)
@@ -1075,7 +1132,7 @@ export function ProductFormModal({
                   )}
                 </div>
               )}
-              {langTab === 'ar' && (
+              {effectiveLangTab === 'ar' && (
                 <div className="sm:col-span-2">
                   <label htmlFor="pf-name-ar" className={labelClass}>
                     اسم السجادة (العربية)
@@ -1139,65 +1196,6 @@ export function ProductFormModal({
                   )}
                   className={inputClass}
                 />
-              </div>
-
-              <div>
-                <label htmlFor="pf-cat" className={labelClass}>
-                  {tr(locale, 'دسته‌بندی اصلی', 'Main Category', 'الفئة الرئيسية')}{' '}
-                  <span className="text-[#9C815D]">*</span>
-                </label>
-                <select
-                  id="pf-cat"
-                  value={categoryId}
-                  onChange={(e) => setCategoryId(e.target.value)}
-                  className={inputClass}
-                >
-                  <option value="">
-                    {tr(
-                      locale,
-                      'انتخاب دسته‌بندی اصلی...',
-                      'Select main category...',
-                      'اختر الفئة الرئيسية...'
-                    )}
-                  </option>
-                  {mainCategories.map((cat) => (
-                    <option key={cat.id} value={cat.id}>
-                      {getAdminReferenceText(cat.name, locale, cat.slug)}
-                      {!cat.isActive
-                        ? tr(locale, ' (غیرفعال)', ' (Inactive)', ' (غير نشط)')
-                        : ''}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label htmlFor="pf-subcat" className={labelClass}>
-                  {tr(locale, 'زیر دسته‌بندی', 'Subcategory', 'الفئة الفرعية')}
-                </label>
-                <select
-                  id="pf-subcat"
-                  value={subcategoryId}
-                  onChange={(e) => setSubcategoryId(e.target.value)}
-                  disabled={subCategories.length === 0}
-                  className={`${inputClass} disabled:opacity-60`}
-                >
-                  <option value="">
-                    {subCategories.length === 0
-                      ? tr(locale, 'بدون زیر دسته‌بندی', 'No subcategories', 'بدون فئة فرعية')
-                      : tr(
-                          locale,
-                          'انتخاب زیر دسته‌بندی...',
-                          'Select subcategory...',
-                          'اختر الفئة الفرعية...'
-                        )}
-                  </option>
-                  {subCategories.map((sub) => (
-                    <option key={sub.id} value={sub.id}>
-                      {getAdminReferenceText(sub.name, locale, sub.slug)}
-                    </option>
-                  ))}
-                </select>
               </div>
             </div>
           </section>
@@ -1394,20 +1392,26 @@ export function ProductFormModal({
                 <label htmlFor="pf-mat-text" className={labelClass}>
                   {tr(
                     locale,
-                    `جنس نخ (${LOCALE_SHORT_LABELS[langTab]})`,
-                    `Yarn / Material (${LOCALE_SHORT_LABELS[langTab]})`,
-                    `الخامة (${LOCALE_SHORT_LABELS[langTab]})`
+                    `جنس نخ (${LOCALE_SHORT_LABELS[effectiveLangTab]})`,
+                    `Yarn / Material (${LOCALE_SHORT_LABELS[effectiveLangTab]})`,
+                    `الخامة (${LOCALE_SHORT_LABELS[effectiveLangTab]})`
                   )}
                 </label>
                 <input
                   id="pf-mat-text"
                   type="text"
-                  dir={langTab === 'en' ? 'ltr' : 'rtl'}
+                  dir={effectiveLangTab === 'en' ? 'ltr' : 'rtl'}
                   maxLength={140}
-                  value={langTab === 'fa' ? materialFa : langTab === 'en' ? materialEn : materialAr}
+                  value={
+                    effectiveLangTab === 'fa'
+                      ? materialFa
+                      : effectiveLangTab === 'en'
+                        ? materialEn
+                        : materialAr
+                  }
                   onChange={(e) => {
-                    if (langTab === 'fa') setMaterialFa(e.target.value);
-                    else if (langTab === 'en') setMaterialEn(e.target.value);
+                    if (effectiveLangTab === 'fa') setMaterialFa(e.target.value);
+                    else if (effectiveLangTab === 'en') setMaterialEn(e.target.value);
                     else setMaterialAr(e.target.value);
                   }}
                   placeholder={tr(
@@ -1424,20 +1428,26 @@ export function ProductFormModal({
                 <label htmlFor="pf-color" className={labelClass}>
                   {tr(
                     locale,
-                    `رنگ‌بندی (${LOCALE_SHORT_LABELS[langTab]})`,
-                    `Color Palette (${LOCALE_SHORT_LABELS[langTab]})`,
-                    `الألوان (${LOCALE_SHORT_LABELS[langTab]})`
+                    `رنگ‌بندی (${LOCALE_SHORT_LABELS[effectiveLangTab]})`,
+                    `Color Palette (${LOCALE_SHORT_LABELS[effectiveLangTab]})`,
+                    `الألوان (${LOCALE_SHORT_LABELS[effectiveLangTab]})`
                   )}
                 </label>
                 <input
                   id="pf-color"
                   type="text"
-                  dir={langTab === 'en' ? 'ltr' : 'rtl'}
+                  dir={effectiveLangTab === 'en' ? 'ltr' : 'rtl'}
                   maxLength={140}
-                  value={langTab === 'fa' ? colorFa : langTab === 'en' ? colorEn : colorAr}
+                  value={
+                    effectiveLangTab === 'fa'
+                      ? colorFa
+                      : effectiveLangTab === 'en'
+                        ? colorEn
+                        : colorAr
+                  }
                   onChange={(e) => {
-                    if (langTab === 'fa') setColorFa(e.target.value);
-                    else if (langTab === 'en') setColorEn(e.target.value);
+                    if (effectiveLangTab === 'fa') setColorFa(e.target.value);
+                    else if (effectiveLangTab === 'en') setColorEn(e.target.value);
                     else setColorAr(e.target.value);
                   }}
                   placeholder={tr(
@@ -1558,20 +1568,26 @@ export function ProductFormModal({
               <label htmlFor="pf-desc" className={labelClass}>
                 {tr(
                   locale,
-                  `توضیحات کامل (${LOCALE_SHORT_LABELS[langTab]})`,
-                  `Full Description (${LOCALE_SHORT_LABELS[langTab]})`,
-                  `الوصف الكامل (${LOCALE_SHORT_LABELS[langTab]})`
+                  `توضیحات کامل (${LOCALE_SHORT_LABELS[effectiveLangTab]})`,
+                  `Full Description (${LOCALE_SHORT_LABELS[effectiveLangTab]})`,
+                  `الوصف الكامل (${LOCALE_SHORT_LABELS[effectiveLangTab]})`
                 )}
               </label>
               <textarea
                 id="pf-desc"
                 rows={4}
-                dir={langTab === 'en' ? 'ltr' : 'rtl'}
+                dir={effectiveLangTab === 'en' ? 'ltr' : 'rtl'}
                 maxLength={4000}
-                value={langTab === 'fa' ? descFa : langTab === 'en' ? descEn : descAr}
+                value={
+                  effectiveLangTab === 'fa'
+                    ? descFa
+                    : effectiveLangTab === 'en'
+                      ? descEn
+                      : descAr
+                }
                 onChange={(e) => {
-                  if (langTab === 'fa') setDescFa(e.target.value);
-                  else if (langTab === 'en') setDescEn(e.target.value);
+                  if (effectiveLangTab === 'fa') setDescFa(e.target.value);
+                  else if (effectiveLangTab === 'en') setDescEn(e.target.value);
                   else setDescAr(e.target.value);
                 }}
                 placeholder={tr(
@@ -1585,180 +1601,24 @@ export function ProductFormModal({
             </div>
           </section>
 
-          {/* 4. Permanent Images (Firebase Storage) */}
-          <section className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E5E1D8] pb-2.5">
-              <h3 className="text-[14px] font-semibold text-[#141413]">
-                {tr(
-                  locale,
-                  `۴. تصاویر فرش (${images.length}/${MAX_PRODUCT_IMAGES})`,
-                  `4. Carpet Images (${images.length}/${MAX_PRODUCT_IMAGES})`,
-                  `٤. صور السجادة (${images.length}/${MAX_PRODUCT_IMAGES})`
-                )}
-              </h3>
-              <button
-                type="button"
-                disabled={uploading || images.length >= MAX_PRODUCT_IMAGES}
-                onClick={() => fileInputRef.current?.click()}
-                className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 border border-[#141413] bg-[#FFFFFF] px-4 text-[12px] font-medium text-[#141413] hover:bg-[#141413] hover:text-[#FAF9F6] disabled:opacity-50"
-              >
-                {uploading ? (
-                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                ) : (
-                  <ImagePlus className="h-4 w-4" strokeWidth={1.6} aria-hidden="true" />
-                )}
-                <span>{tr(locale, 'افزودن تصویر', 'Upload Images', 'رفع صور')}</span>
-              </button>
-              <input
-                ref={fileInputRef}
-                type="file"
-                multiple
-                accept="image/jpeg,image/png,image/webp"
-                onChange={(e) => void handleUploadFiles(e)}
-                className="hidden"
-              />
-              <input
-                ref={replaceInputRef}
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
-                onChange={(e) => void handleReplaceFile(e)}
-                className="hidden"
-              />
-            </div>
-
-            {uploadError && (
-              <div
-                role="alert"
-                className="flex items-start gap-2 border border-[#D8B9B6] bg-[#FAF4F3] px-4 py-3 text-[12px] text-[#7A3530]"
-              >
-                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                <span>{uploadError}</span>
-              </div>
-            )}
-
-            {images.length === 0 ? (
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                disabled={uploading}
-                className="flex w-full cursor-pointer flex-col items-center justify-center gap-2 border border-dashed border-[#BFB8AA] bg-[#FFFFFF] px-6 py-10 text-center transition-colors hover:border-[#9C815D]"
-              >
-                <Upload className="h-6 w-6 text-[#7B6343]" strokeWidth={1.5} />
-                <p className="text-[13px] font-medium text-[#141413]">
-                  {tr(
-                    locale,
-                    'برای بارگذاری تصویر اصلی و تصاویر بیشتر کلیک کنید',
-                    'Click to upload primary and gallery images',
-                    'انقر لرفع الصورة الرئيسية وصور المعرض'
-                  )}
-                </p>
-                <p className="text-[11px] text-[#6B655B]">
-                  JPG, PNG, WEBP ·{' '}
-                  {tr(
-                    locale,
-                    'حداکثر ۵ مگابایت · ذخیره دائمی در Firebase Storage',
-                    'Max 5 MB · Saved in Firebase Storage',
-                    'بحد أقصى 5 ميجابايت · محفوظة في Firebase Storage'
-                  )}
-                </p>
-              </button>
-            ) : (
-              <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
-                {images.map((img, idx) => {
-                  const MovePrevIcon = dir === 'rtl' ? ArrowRight : ArrowLeft;
-                  const MoveNextIcon = dir === 'rtl' ? ArrowLeft : ArrowRight;
-                  return (
-                    <div
-                      key={img.id}
-                      className={`flex flex-col overflow-hidden border bg-[#FFFFFF] ${
-                        img.isPrimary ? 'border-[#9C815D]' : 'border-[#D6D1C6]'
-                      }`}
-                    >
-                      <div className="relative aspect-[4/5] w-full bg-[#ECE9E2]">
-                        <img
-                          src={img.url}
-                          alt={img.alt || nameEn || sku || 'Carpet preview'}
-                          className="h-full w-full object-cover"
-                        />
-                      </div>
-                      <div className="flex flex-col gap-2 p-2.5">
-                        <div className="flex items-center justify-between gap-1 text-[11px]">
-                          <span
-                            className={
-                              img.isPrimary ? 'font-semibold text-[#7B6343]' : 'text-[#6B655B]'
-                            }
-                          >
-                            {img.isPrimary
-                              ? tr(locale, 'تصویر اصلی', 'Primary', 'الصورة الرئيسية')
-                              : tr(
-                                  locale,
-                                  `تصویر ${idx + 1}`,
-                                  `Image ${idx + 1}`,
-                                  `صورة ${idx + 1}`
-                                )}
-                          </span>
-                          <div className="flex items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() => moveImage(idx, -1)}
-                              disabled={idx === 0}
-                              aria-label={tr(locale, 'جابه‌جایی به قبل', 'Move earlier', 'نقل للأمام')}
-                              className="inline-flex h-7 w-7 cursor-pointer items-center justify-center border border-[#D6D1C6] text-[#141413] hover:border-[#141413] disabled:opacity-30"
-                            >
-                              <MovePrevIcon className="h-3.5 w-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => moveImage(idx, 1)}
-                              disabled={idx === images.length - 1}
-                              aria-label={tr(locale, 'جابه‌جایی به بعد', 'Move later', 'نقل للخلف')}
-                              className="inline-flex h-7 w-7 cursor-pointer items-center justify-center border border-[#D6D1C6] text-[#141413] hover:border-[#141413] disabled:opacity-30"
-                            >
-                              <MoveNextIcon className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {!img.isPrimary && (
-                            <button
-                              type="button"
-                              onClick={() => setPrimaryImage(idx)}
-                              className="inline-flex h-8 flex-1 cursor-pointer items-center justify-center gap-1 border border-[#D6D1C6] px-2 text-[11px] text-[#141413] hover:border-[#9C815D]"
-                            >
-                              <Star className="h-3 w-3" />
-                              <span>{tr(locale, 'اصلی', 'Primary', 'رئيسية')}</span>
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            disabled={uploading}
-                            onClick={() => {
-                              setReplacingIndex(idx);
-                              replaceInputRef.current?.click();
-                            }}
-                            aria-label={tr(locale, 'جایگزینی تصویر', 'Replace image', 'استبدال الصورة')}
-                            className="inline-flex h-8 cursor-pointer items-center justify-center gap-1 border border-[#D6D1C6] px-2 text-[11px] text-[#141413] hover:border-[#141413] disabled:opacity-40"
-                          >
-                            <RefreshCw className="h-3 w-3" />
-                            <span>{tr(locale, 'جایگزین', 'Replace', 'استبدال')}</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => removeImage(idx)}
-                            aria-label={tr(locale, 'حذف تصویر', 'Remove image', 'حذف الصورة')}
-                            className="inline-flex h-8 w-8 cursor-pointer items-center justify-center border border-[#D8B9B6] text-[#7A3530] hover:bg-[#FAF4F3]"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </section>
+          {/* 4. Permanent Images (Firebase Storage with WebP optimization, progress & retry) */}
+          <ProductImageUploader
+            images={imageUpload.images}
+            queue={imageUpload.queue}
+            isUploading={imageUpload.isUploading}
+            disabled={saving || translating}
+            bannerError={imageUpload.bannerError}
+            altFallback={nameFa || nameEn || sku}
+            onSelectFiles={imageUpload.enqueueFiles}
+            onReplaceFile={imageUpload.replaceAt}
+            onRetryItem={imageUpload.retryItem}
+            onDismissItem={imageUpload.dismissItem}
+            onReorder={imageUpload.reorderImages}
+            onMove={imageUpload.moveImage}
+            onSetPrimary={imageUpload.setPrimaryImage}
+            onRemove={imageUpload.removeImage}
+            onClearError={imageUpload.clearBannerError}
+          />
 
           {error && (
             <div
@@ -1770,30 +1630,99 @@ export function ProductFormModal({
             </div>
           )}
 
-          {/* Footer Buttons */}
-          <div className="sticky bottom-0 flex flex-wrap items-center justify-end gap-3 border-t border-[#D6D1C6] bg-[#FAF9F6] py-4">
-            <button
-              type="button"
-              onClick={handleCancelOrClose}
-              disabled={saving}
-              className="min-h-[44px] cursor-pointer border border-[#D6D1C6] bg-[#FFFFFF] px-6 text-[13px] font-medium text-[#141413] hover:border-[#141413] disabled:opacity-50"
+          {confirmDiscard && (
+            <div
+              role="alertdialog"
+              aria-label={tr(locale, 'تأیید انصراف', 'Confirm discard', 'تأكيد التجاهل')}
+              className="flex flex-wrap items-center justify-between gap-3 border border-[#D4C7B2] bg-[#F7F1E6] px-4 py-3 text-[12px] text-[#5E492D]"
             >
-              {tr(locale, 'انصراف', 'Cancel', 'إلغاء')}
-            </button>
-            <button
-              type="submit"
-              disabled={saving || uploading}
-              className="inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-2 border border-[#141413] bg-[#141413] px-8 text-[13px] font-medium text-[#FAF9F6] transition-colors hover:border-[#7B6343] hover:bg-[#7B6343] disabled:opacity-60"
-            >
-              {saving && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
               <span>
-                {saving
-                  ? tr(locale, 'در حال ذخیره...', 'Saving...', 'جارٍ الحفظ...')
-                  : editingProduct
-                    ? tr(locale, 'ذخیره تغییرات', 'Save Changes', 'حفظ التغييرات')
-                    : tr(locale, 'ثبت فرش در فروشگاه', 'Publish Carpet', 'نشر السجادة')}
+                {tr(
+                  locale,
+                  'تغییرات ذخیره‌نشده دارید. آیا از بستن فرم و حذف تصاویر آپلودشده این نشست مطمئن هستید؟',
+                  'You have unsaved changes. Discard them and clean up newly uploaded images?',
+                  'لديك تغييرات غير محفوظة. هل تريد إغلاق النموذج وتنظيف الصور المرفوعة في هذه الجلسة؟'
+                )}
               </span>
-            </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setConfirmDiscard(false)}
+                  className="min-h-[36px] cursor-pointer border border-[#D6D1C6] bg-[#FFFFFF] px-3 text-[12px] font-medium text-[#141413] hover:border-[#141413]"
+                >
+                  {tr(locale, 'ادامه ویرایش', 'Keep editing', 'متابعة التعديل')}
+                </button>
+                <button
+                  type="button"
+                  onClick={performDiscardAndClose}
+                  className="min-h-[36px] cursor-pointer border border-[#7A3530] bg-[#7A3530] px-3 text-[12px] font-medium text-[#FAF9F6]"
+                >
+                  {tr(locale, 'بله، انصراف', 'Discard', 'نعم، تجاهل')}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Footer Buttons & Save State Indicator */}
+          <div className="sticky bottom-0 flex flex-wrap items-center justify-between gap-3 border-t border-[#D6D1C6] bg-[#FAF9F6] py-4">
+            <div className="text-[12px] text-[#58554F]">
+              {isUploading ? (
+                <span className="inline-flex items-center gap-1.5 font-medium text-[#7B6343]">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                  <span>
+                    {tr(
+                      locale,
+                      `در حال آپلود تصاویر (${imageUpload.averageProgress}%)...`,
+                      `Uploading images (${imageUpload.averageProgress}%)...`,
+                      `جارٍ رفع الصور (${imageUpload.averageProgress}%)...`
+                    )}
+                  </span>
+                </span>
+              ) : isDirty ? (
+                <span className="inline-flex items-center gap-1.5 font-medium text-[#7B6343]">
+                  <span className="inline-block h-2 w-2 bg-[#9C815D]" aria-hidden="true" />
+                  <span>
+                    {tr(locale, 'تغییرات ذخیره‌نشده', 'Unsaved changes', 'تغييرات غير محفوظة')}
+                  </span>
+                </span>
+              ) : null}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={handleCancelOrClose}
+                disabled={isBusy}
+                className="min-h-[44px] cursor-pointer border border-[#D6D1C6] bg-[#FFFFFF] px-6 text-[13px] font-medium text-[#141413] hover:border-[#141413] disabled:opacity-50"
+              >
+                {tr(locale, 'انصراف', 'Cancel', 'إلغاء')}
+              </button>
+              <button
+                type="submit"
+                disabled={isBusy}
+                className="inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-2 border border-[#141413] bg-[#141413] px-8 text-[13px] font-medium text-[#FAF9F6] transition-colors hover:border-[#7B6343] hover:bg-[#7B6343] disabled:opacity-60"
+              >
+                {(saving || translating || isUploading) && (
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                )}
+                <span>
+                  {translating
+                    ? tr(locale, 'در حال ترجمه خودکار...', 'Auto-translating...', 'جارٍ الترجمة التلقائية...')
+                    : saving
+                      ? tr(locale, 'در حال ذخیره...', 'Saving...', 'جارٍ الحفظ...')
+                      : isUploading
+                        ? tr(
+                            locale,
+                            `در حال آپلود (${imageUpload.averageProgress}%)...`,
+                            `Uploading (${imageUpload.averageProgress}%)...`,
+                            `جارٍ الرفع (${imageUpload.averageProgress}%)...`
+                          )
+                        : editingProduct
+                          ? tr(locale, 'ذخیره تغییرات', 'Save Changes', 'حفظ التغييرات')
+                          : tr(locale, 'ثبت فرش در فروشگاه', 'Publish Carpet', 'نشر السجادة')}
+                </span>
+              </button>
+            </div>
           </div>
         </form>
       </aside>

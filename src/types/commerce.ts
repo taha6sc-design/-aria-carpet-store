@@ -56,8 +56,8 @@ export interface Product {
   id: string;
   sku: string;
   slug: string;
-  categoryId: string; // main category ID
-  subcategoryId: string; // optional subcategory ID ('' if none)
+  categoryId: string; // optional main category ID ('' if omitted)
+  subcategoryId: string; // optional subcategory ID ('' if omitted)
   name: LocalizedText;
   description: LocalizedText;
   mainImageUrl: string;

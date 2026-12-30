@@ -226,7 +226,7 @@ service cloud.firestore {
         && data.slug.size() >= 2
         && data.slug.size() <= 140
         && data.slug.matches('^[a-z0-9][a-z0-9-]{0,138}[a-z0-9]$')
-        && isValidId(data.categoryId)
+        && (data.categoryId == '' || isValidId(data.categoryId))
         && (data.subcategoryId == '' || isValidId(data.subcategoryId))
         && isValidLocalizedText(data.name, 1, 160)
         && isValidLocalizedText(data.description, 0, 4000)
@@ -692,14 +692,14 @@ service cloud.firestore {
       allow create: if isAdmin()
         && isValidId(productId)
         && isValidProduct(incoming())
-        && exists(/databases/$(database)/documents/categories/$(incoming().categoryId))
+        && (incoming().categoryId == '' || exists(/databases/$(database)/documents/categories/$(incoming().categoryId)))
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
       allow update: if isAdmin()
         && isValidId(productId)
         && isValidProduct(incoming())
-        && exists(/databases/$(database)/documents/categories/$(incoming().categoryId))
+        && (incoming().categoryId == '' || exists(/databases/$(database)/documents/categories/$(incoming().categoryId)))
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time;
 

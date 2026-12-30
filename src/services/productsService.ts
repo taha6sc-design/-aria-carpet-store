@@ -14,9 +14,17 @@ import {
   deleteObject,
   getDownloadURL,
   ref as storageRef,
-  uploadBytes,
+  uploadBytesResumable,
 } from 'firebase/storage';
-import { db, handleFirestoreError, OperationType, retryOnTransientOffline, storage } from '../lib/firebase';
+import {
+  auth,
+  db,
+  handleFirestoreError,
+  OperationType,
+  retryOnTransientOffline,
+  storage,
+} from '../lib/firebase';
+import { normalizeImageMime } from '../utils/imageCompression';
 import type { Locale } from '../i18n/types';
 import type {
   AvailabilityStatus,
@@ -45,8 +53,8 @@ const MIME_TO_EXT: Record<string, string> = {
 export interface ProductInput {
   sku: string;
   slug?: string;
-  categoryId: string;
-  subcategoryId: string;
+  categoryId?: string;
+  subcategoryId?: string;
   name: LocalizedText;
   description: LocalizedText;
   mainImageUrl: string;
@@ -193,8 +201,13 @@ function normalizeImages(images: ProductImage[]): { images: ProductImage[]; main
   };
 }
 
+function resolveProductImageMime(file: File): string {
+  const normalized = normalizeImageMime(file);
+  return ALLOWED_IMAGE_TYPES.includes(normalized) ? normalized : '';
+}
+
 export function validateProductImageFile(file: File): string | null {
-  if (!ALLOWED_IMAGE_TYPES.includes(file.type)) {
+  if (!resolveProductImageMime(file)) {
     return 'INVALID_IMAGE_TYPE';
   }
   if (file.size <= 0 || file.size > MAX_PRODUCT_IMAGE_BYTES) {
@@ -203,15 +216,54 @@ export function validateProductImageFile(file: File): string | null {
   return null;
 }
 
+export interface UploadProductImageOptions {
+  onProgress?: (percent: number) => void;
+  signal?: AbortSignal;
+  timeoutMs?: number;
+}
+
+function createCodedError(message: string, code: string): Error & { code: string } {
+  const error = new Error(message) as Error & { code: string };
+  error.code = code;
+  return error;
+}
+
 export async function uploadProductImage(
   productId: string,
   file: File,
-  alt = ''
+  alt = '',
+  options: UploadProductImageOptions = {}
 ): Promise<ProductImage> {
   const err = validateProductImageFile(file);
   if (err) throw new Error(err);
 
-  const ext = MIME_TO_EXT[file.type] ?? 'jpg';
+  if (options.signal?.aborted) {
+    throw createCodedError('Upload canceled.', 'storage/canceled');
+  }
+
+  // Ensure Firebase Auth session token is hydrated and fresh before hitting Storage rules
+  const currentUser = auth.currentUser;
+  if (!currentUser) {
+    throw createCodedError(
+      'Admin authentication session is missing.',
+      'storage/unauthenticated'
+    );
+  }
+  try {
+    await currentUser.getIdToken();
+  } catch {
+    throw createCodedError(
+      'Failed to refresh authentication token.',
+      'storage/unauthenticated'
+    );
+  }
+
+  if (options.signal?.aborted) {
+    throw createCodedError('Upload canceled.', 'storage/canceled');
+  }
+
+  const mimeType = resolveProductImageMime(file);
+  const ext = MIME_TO_EXT[mimeType] ?? 'jpg';
   const uuid =
     typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
       ? crypto.randomUUID()
@@ -220,11 +272,70 @@ export async function uploadProductImage(
   const path = `products/${productId}/${fileName}`;
   const fileRef = storageRef(storage, path);
 
-  await uploadBytes(fileRef, file, {
-    contentType: file.type,
-    cacheControl: 'public,max-age=31536000,immutable',
+  const timeoutMs = options.timeoutMs ?? 45_000;
+  options.onProgress?.(0);
+
+  await new Promise<void>((resolve, reject) => {
+    const task = uploadBytesResumable(fileRef, file, {
+      contentType: mimeType,
+      cacheControl: 'public,max-age=31536000,immutable',
+    });
+
+    let settled = false;
+    let timedOut = false;
+
+    const cleanup = () => {
+      window.clearTimeout(timer);
+      options.signal?.removeEventListener('abort', handleAbort);
+    };
+
+    const handleAbort = () => {
+      if (settled) return;
+      task.cancel();
+    };
+
+    const timer = window.setTimeout(() => {
+      if (settled) return;
+      timedOut = true;
+      task.cancel();
+    }, timeoutMs);
+
+    options.signal?.addEventListener('abort', handleAbort, { once: true });
+
+    task.on(
+      'state_changed',
+      (snapshot) => {
+        if (snapshot.totalBytes > 0) {
+          const pct = Math.min(99, Math.round((snapshot.bytesTransferred / snapshot.totalBytes) * 100));
+          options.onProgress?.(pct);
+        }
+      },
+      (uploadErr) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        if (timedOut) {
+          reject(createCodedError('Image upload timed out.', 'storage/retry-limit-exceeded'));
+          return;
+        }
+        reject(uploadErr);
+      },
+      () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve();
+      }
+    );
   });
+
+  if (options.signal?.aborted) {
+    void deleteProductImageFromStorage(path);
+    throw createCodedError('Upload canceled.', 'storage/canceled');
+  }
+
   const url = await getDownloadURL(fileRef);
+  options.onProgress?.(100);
 
   return {
     id: fileName,
@@ -243,6 +354,12 @@ export async function deleteProductImageFromStorage(storagePath: string): Promis
   } catch {
     // Ignore missing object errors so Firestore updates are never blocked
   }
+}
+
+export async function cleanupOrphanProductImages(paths: string[]): Promise<void> {
+  const unique = Array.from(new Set(paths.filter((p) => p && p.startsWith('products/'))));
+  if (unique.length === 0) return;
+  await Promise.allSettled(unique.map((p) => deleteProductImageFromStorage(p)));
 }
 
 export function filterAndSortProducts(
@@ -370,8 +487,8 @@ export const productsService = {
     const payload = {
       sku: sku.slice(0, 64),
       slug: finalSlug.slice(0, 140),
-      categoryId: input.categoryId.trim(),
-      subcategoryId: input.subcategoryId.trim(),
+      categoryId: (input.categoryId ?? '').trim(),
+      subcategoryId: (input.subcategoryId ?? '').trim(),
       name: {
         fa: input.name.fa.trim().slice(0, 160),
         en: input.name.en.trim().slice(0, 160),
@@ -455,8 +572,8 @@ export const productsService = {
     const payload = {
       sku: sku.slice(0, 64),
       slug: current.slug,
-      categoryId: input.categoryId.trim(),
-      subcategoryId: input.subcategoryId.trim(),
+      categoryId: (input.categoryId ?? current.categoryId ?? '').trim(),
+      subcategoryId: (input.subcategoryId ?? current.subcategoryId ?? '').trim(),
       name: {
         fa: input.name.fa.trim().slice(0, 160),
         en: input.name.en.trim().slice(0, 160),

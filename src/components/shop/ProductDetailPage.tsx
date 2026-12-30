@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type MouseEvent } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Heart,
   ImageOff,
   Info,
@@ -13,6 +15,7 @@ import {
   ShoppingBag,
   X,
   ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { useLocale } from '../../i18n/LocaleContext';
@@ -61,9 +64,15 @@ export function ProductDetailPage({ slug }: ProductDetailPageProps) {
   const [activeImageIndex, setActiveImageIndex] = useState(0);
   const [quantity, setQuantity] = useState(1);
   const [zoomOpen, setZoomOpen] = useState(false);
+  const [zoomedIn, setZoomedIn] = useState(false);
+  const [zoomOrigin, setZoomOrigin] = useState<{ x: number; y: number }>({ x: 50, y: 50 });
+  const [mainLoaded, setMainLoaded] = useState(false);
+  const [mainFailed, setMainFailed] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'warn'; text: string } | null>(null);
 
   const BackIcon = dir === 'rtl' ? ArrowRight : ArrowLeft;
+  const PrevIcon = dir === 'rtl' ? ChevronRight : ChevronLeft;
+  const NextIcon = dir === 'rtl' ? ChevronLeft : ChevronRight;
 
   const product = useMemo(
     () => catalogProducts.find((p) => p.slug === slug) ?? null,
@@ -86,24 +95,80 @@ export function ProductDetailPage({ slug }: ProductDetailPageProps) {
   const related = useMemo(() => {
     if (!product) return [];
     return catalogProducts
-      .filter((p) => p.id !== product.id && p.categoryId === product.categoryId)
+      .filter((p) => {
+        if (p.id === product.id) return false;
+        return product.categoryId ? p.categoryId === product.categoryId : true;
+      })
       .slice(0, 4);
   }, [product, catalogProducts]);
+
+  const galleryLength = product
+    ? product.images.length > 0
+      ? product.images.length
+      : product.mainImageUrl
+        ? 1
+        : 0
+    : 0;
+
+  const activeGalleryUrl = product
+    ? product.images.length > 0
+      ? (product.images[activeImageIndex] ?? product.images[0])?.url ?? ''
+      : product.mainImageUrl
+    : '';
+
+  const showPrevImage = useCallback(() => {
+    if (galleryLength <= 1) return;
+    setZoomedIn(false);
+    setActiveImageIndex((idx) => (idx - 1 + galleryLength) % galleryLength);
+  }, [galleryLength]);
+
+  const showNextImage = useCallback(() => {
+    if (galleryLength <= 1) return;
+    setZoomedIn(false);
+    setActiveImageIndex((idx) => (idx + 1) % galleryLength);
+  }, [galleryLength]);
 
   useEffect(() => {
     setActiveImageIndex(0);
     setQuantity(1);
+    setZoomOpen(false);
+    setZoomedIn(false);
     setFeedback(null);
   }, [slug]);
 
   useEffect(() => {
-    if (!zoomOpen) return undefined;
+    setMainLoaded(false);
+    setMainFailed(false);
+  }, [activeGalleryUrl]);
+
+  useEffect(() => {
+    if (!zoomOpen) {
+      setZoomedIn(false);
+      return undefined;
+    }
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setZoomOpen(false);
+      if (event.key === 'Escape') {
+        setZoomOpen(false);
+      } else if (event.key === 'ArrowRight') {
+        if (dir === 'rtl') showPrevImage();
+        else showNextImage();
+      } else if (event.key === 'ArrowLeft') {
+        if (dir === 'rtl') showNextImage();
+        else showPrevImage();
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [zoomOpen]);
+  }, [zoomOpen, dir, showPrevImage, showNextImage]);
+
+  const handleLightboxMouseMove = (event: MouseEvent<HTMLDivElement>) => {
+    if (!zoomedIn) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const x = Math.min(100, Math.max(0, ((event.clientX - rect.left) / rect.width) * 100));
+    const y = Math.min(100, Math.max(0, ((event.clientY - rect.top) / rect.height) * 100));
+    setZoomOrigin({ x, y });
+  };
 
   if (catalogLoading) {
     return (
@@ -293,23 +358,65 @@ export function ProductDetailPage({ slug }: ProductDetailPageProps) {
           {/* Gallery */}
           <div className="lg:col-span-6">
             <div className="relative aspect-[3/4] w-full overflow-hidden border border-[#D9D5CC] bg-[#ECE9E2]">
-              {activeImage ? (
-                <button
-                  type="button"
-                  onClick={() => setZoomOpen(true)}
-                  aria-label={st.product.zoomHint}
-                  className="group relative block h-full w-full cursor-zoom-in"
-                >
-                  <img
-                    src={activeImage.url}
-                    alt={localizeImageAlt(activeImage.alt, title, locale)}
-                    className="h-full w-full object-cover transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-[1.04]"
-                  />
-                  <span className="absolute end-3 bottom-3 inline-flex items-center gap-1.5 bg-[#080808]/80 px-3 py-1.5 text-[11px] text-[#F5F3EE]">
-                    <ZoomIn className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
-                    <span>{st.product.zoomHint}</span>
-                  </span>
-                </button>
+              {activeImage && !mainFailed ? (
+                <>
+                  {!mainLoaded && (
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 animate-pulse bg-[#E3DED3]"
+                    />
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setZoomOpen(true)}
+                    aria-label={st.product.zoomHint}
+                    className="group relative block h-full w-full cursor-zoom-in"
+                  >
+                    <img
+                      src={activeImage.url}
+                      alt={localizeImageAlt(activeImage.alt, title, locale)}
+                      decoding="async"
+                      fetchPriority="high"
+                      sizes="(min-width: 1024px) 48vw, 100vw"
+                      onLoad={() => setMainLoaded(true)}
+                      onError={() => setMainFailed(true)}
+                      className={`h-full w-full object-cover transition-[transform,opacity] duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-[1.03] ${
+                        mainLoaded ? 'opacity-100' : 'opacity-0'
+                      }`}
+                    />
+                    <span className="absolute end-3 bottom-3 inline-flex items-center gap-1.5 bg-[#080808]/80 px-3 py-1.5 text-[11px] text-[#F5F3EE]">
+                      <ZoomIn className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
+                      <span>{st.product.zoomHint}</span>
+                    </span>
+                  </button>
+
+                  {gallery.length > 1 && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={showPrevImage}
+                        aria-label={tr(locale, 'تصویر قبلی', 'Previous image', 'الصورة السابقة')}
+                        className="absolute start-3 top-1/2 inline-flex h-10 w-10 -translate-y-1/2 cursor-pointer items-center justify-center border border-[#D9D5CC]/90 bg-[#FFFFFF]/88 text-[#141413] transition-colors hover:border-[#141413] hover:bg-[#FFFFFF]"
+                      >
+                        <PrevIcon className="h-5 w-5" strokeWidth={1.6} aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={showNextImage}
+                        aria-label={tr(locale, 'تصویر بعدی', 'Next image', 'الصورة التالية')}
+                        className="absolute end-3 top-1/2 inline-flex h-10 w-10 -translate-y-1/2 cursor-pointer items-center justify-center border border-[#D9D5CC]/90 bg-[#FFFFFF]/88 text-[#141413] transition-colors hover:border-[#141413] hover:bg-[#FFFFFF]"
+                      >
+                        <NextIcon className="h-5 w-5" strokeWidth={1.6} aria-hidden="true" />
+                      </button>
+                      <span
+                        dir="ltr"
+                        className="tabular-nums pointer-events-none absolute start-3 bottom-3 bg-[#080808]/75 px-2.5 py-1 text-[11px] text-[#F5F3EE]"
+                      >
+                        {activeImageIndex + 1} / {gallery.length}
+                      </span>
+                    </>
+                  )}
+                </>
               ) : (
                 <div className="flex h-full w-full flex-col items-center justify-center gap-2 text-[#8A8377]">
                   <ImageOff className="h-10 w-10" strokeWidth={1.4} />
@@ -326,22 +433,25 @@ export function ProductDetailPage({ slug }: ProductDetailPageProps) {
             </div>
 
             {gallery.length > 1 && (
-              <div className="mt-4 grid grid-cols-4 gap-3">
+              <div className="mt-4 grid grid-cols-4 gap-3 sm:grid-cols-5">
                 {gallery.map((img, idx) => (
                   <button
                     key={img.id}
                     type="button"
                     onClick={() => setActiveImageIndex(idx)}
                     aria-pressed={idx === activeImageIndex}
-                    className={`aspect-[4/3] cursor-pointer overflow-hidden border transition-colors ${
+                    className={`aspect-[4/3] cursor-pointer overflow-hidden border bg-[#ECE9E2] transition-opacity ${
                       idx === activeImageIndex
-                        ? 'border-[#141413]'
-                        : 'border-[#D9D5CC] opacity-75 hover:opacity-100'
+                        ? 'border-[#141413] opacity-100'
+                        : 'border-[#D9D5CC] opacity-70 hover:opacity-100'
                     }`}
                   >
                     <img
                       src={img.url}
                       alt={localizeImageAlt(img.alt, title, locale)}
+                      loading="lazy"
+                      decoding="async"
+                      sizes="(min-width: 1024px) 10vw, 25vw"
                       className="h-full w-full object-cover"
                     />
                   </button>
@@ -597,22 +707,98 @@ export function ProductDetailPage({ slug }: ProductDetailPageProps) {
           aria-modal="true"
           aria-label={title}
           onClick={() => setZoomOpen(false)}
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/90 p-4"
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/92 p-4"
         >
-          <button
-            type="button"
-            onClick={() => setZoomOpen(false)}
-            aria-label={st.product.closeZoomLabel}
-            className="absolute end-5 top-5 inline-flex h-11 w-11 cursor-pointer items-center justify-center border border-[#FAF9F6]/40 bg-[#080808]/80 text-[#FAF9F6] hover:border-[#9C815D]"
+          <div className="absolute end-5 top-5 z-10 flex items-center gap-2">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setZoomedIn((z) => !z);
+              }}
+              aria-label={
+                zoomedIn
+                  ? tr(locale, 'کوچک‌نمایی', 'Zoom out', 'تصغير')
+                  : tr(locale, 'بزرگ‌نمایی', 'Zoom in', 'تكبير')
+              }
+              className="inline-flex h-11 w-11 cursor-pointer items-center justify-center border border-[#FAF9F6]/40 bg-[#080808]/80 text-[#FAF9F6] transition-colors hover:border-[#9C815D]"
+            >
+              {zoomedIn ? (
+                <ZoomOut className="h-5 w-5" strokeWidth={1.6} aria-hidden="true" />
+              ) : (
+                <ZoomIn className="h-5 w-5" strokeWidth={1.6} aria-hidden="true" />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => setZoomOpen(false)}
+              aria-label={st.product.closeZoomLabel}
+              className="inline-flex h-11 w-11 cursor-pointer items-center justify-center border border-[#FAF9F6]/40 bg-[#080808]/80 text-[#FAF9F6] transition-colors hover:border-[#9C815D]"
+            >
+              <X className="h-5 w-5" strokeWidth={1.6} aria-hidden="true" />
+            </button>
+          </div>
+
+          {gallery.length > 1 && (
+            <>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  showPrevImage();
+                }}
+                aria-label={tr(locale, 'تصویر قبلی', 'Previous image', 'الصورة السابقة')}
+                className="absolute start-4 top-1/2 z-10 inline-flex h-11 w-11 -translate-y-1/2 cursor-pointer items-center justify-center border border-[#FAF9F6]/40 bg-[#080808]/80 text-[#FAF9F6] transition-colors hover:border-[#9C815D]"
+              >
+                <PrevIcon className="h-6 w-6" strokeWidth={1.6} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  showNextImage();
+                }}
+                aria-label={tr(locale, 'تصویر بعدی', 'Next image', 'الصورة التالية')}
+                className="absolute end-4 top-1/2 z-10 inline-flex h-11 w-11 -translate-y-1/2 cursor-pointer items-center justify-center border border-[#FAF9F6]/40 bg-[#080808]/80 text-[#FAF9F6] transition-colors hover:border-[#9C815D]"
+              >
+                <NextIcon className="h-6 w-6" strokeWidth={1.6} aria-hidden="true" />
+              </button>
+              <span
+                dir="ltr"
+                className="tabular-nums pointer-events-none absolute bottom-5 left-1/2 z-10 -translate-x-1/2 border border-[#FAF9F6]/30 bg-[#080808]/80 px-3 py-1 text-[12px] text-[#FAF9F6]"
+              >
+                {activeImageIndex + 1} / {gallery.length}
+              </span>
+            </>
+          )}
+
+          <div
+            onClick={(e) => {
+              e.stopPropagation();
+              const rect = e.currentTarget.getBoundingClientRect();
+              if (!zoomedIn && rect.width && rect.height) {
+                setZoomOrigin({
+                  x: Math.min(100, Math.max(0, ((e.clientX - rect.left) / rect.width) * 100)),
+                  y: Math.min(100, Math.max(0, ((e.clientY - rect.top) / rect.height) * 100)),
+                });
+              }
+              setZoomedIn((z) => !z);
+            }}
+            onMouseMove={handleLightboxMouseMove}
+            className={`flex max-h-[90vh] max-w-[92vw] items-center justify-center overflow-hidden ${
+              zoomedIn ? 'cursor-zoom-out' : 'cursor-zoom-in'
+            }`}
           >
-            <X className="h-5 w-5" strokeWidth={1.6} />
-          </button>
-          <img
-            src={activeImage.url}
-            alt={localizeImageAlt(activeImage.alt, title, locale)}
-            onClick={(e) => e.stopPropagation()}
-            className="max-h-[90vh] max-w-[92vw] object-contain"
-          />
+            <img
+              src={activeImage.url}
+              alt={localizeImageAlt(activeImage.alt, title, locale)}
+              style={{
+                transform: zoomedIn ? 'scale(2)' : 'scale(1)',
+                transformOrigin: `${zoomOrigin.x}% ${zoomOrigin.y}%`,
+              }}
+              className="max-h-[90vh] max-w-[92vw] object-contain transition-transform duration-200 ease-out select-none"
+            />
+          </div>
         </div>
       )}
     </section>

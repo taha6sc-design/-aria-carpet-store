@@ -176,7 +176,7 @@
           "minLength": 2,
           "maxLength": 140
         },
-        "categoryId": { "type": "string", "minLength": 8, "maxLength": 128 },
+        "categoryId": { "type": "string", "minLength": 0, "maxLength": 128 },
         "subcategoryId": { "type": "string", "minLength": 0, "maxLength": 128 },
         "name": { "$ref": "#/entities/LocalizedText" },
         "description": { "$ref": "#/entities/LocalizedText" },

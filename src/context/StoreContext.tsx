@@ -57,6 +57,8 @@ interface StoreContextValue {
   catalogProductsError: string | null;
   catalogCategoriesError: string | null;
   refreshCatalog: () => Promise<void>;
+  upsertCatalogProduct: (product: Product) => void;
+  removeCatalogProduct: (productId: string) => void;
 
   // Admin-configured real storefront contact details
   storeContact: StoreContactSettings;
@@ -180,6 +182,23 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     } finally {
       setCatalogLoading(false);
     }
+  }, []);
+
+  const upsertCatalogProduct = useCallback((product: Product) => {
+    setCatalogProducts((prev) => {
+      if (!product.isActive) {
+        return prev.filter((item) => item.id !== product.id);
+      }
+      const exists = prev.some((item) => item.id === product.id);
+      const next = exists
+        ? prev.map((item) => (item.id === product.id ? product : item))
+        : [product, ...prev];
+      return [...next].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    });
+  }, []);
+
+  const removeCatalogProduct = useCallback((productId: string) => {
+    setCatalogProducts((prev) => prev.filter((item) => item.id !== productId));
   }, []);
 
   const catalogError = useMemo(
@@ -519,6 +538,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       catalogProductsError,
       catalogCategoriesError,
       refreshCatalog,
+      upsertCatalogProduct,
+      removeCatalogProduct,
       storeContact,
       refreshStoreContact,
       homepageContent,
@@ -564,6 +585,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       catalogProductsError,
       catalogCategoriesError,
       refreshCatalog,
+      upsertCatalogProduct,
+      removeCatalogProduct,
       storeContact,
       refreshStoreContact,
       homepageContent,

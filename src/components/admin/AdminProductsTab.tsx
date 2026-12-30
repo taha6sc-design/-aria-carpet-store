@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
@@ -47,9 +47,301 @@ interface AdminProductsTabProps {
   error: string | null;
   onRefresh: () => Promise<void>;
   onCatalogChanged: () => Promise<void>;
+  onProductSaved?: (product: Product) => void;
+  onProductDeleted?: (productId: string) => void;
 }
 
 type AdminSortKey = 'newest' | 'oldest' | 'toman_asc' | 'toman_desc' | 'usd_asc' | 'usd_desc';
+
+type TranslationReport = ReturnType<typeof evaluateProductTranslation>;
+
+const AdminThumb = memo(function AdminThumb({
+  src,
+  alt,
+  className,
+  iconClassName,
+}: {
+  src: string;
+  alt: string;
+  className: string;
+  iconClassName: string;
+}) {
+  const [loaded, setLoaded] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setLoaded(false);
+    setFailed(false);
+  }, [src]);
+
+  if (!src || failed) {
+    return (
+      <div
+        className={`flex shrink-0 items-center justify-center border border-[#D9D5CC] bg-[#ECE9E2] text-[#7A7368] ${className}`}
+      >
+        <ImageOff className={iconClassName} aria-hidden="true" />
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className={`relative shrink-0 overflow-hidden border border-[#D9D5CC] bg-[#ECE9E2] ${className}`}
+    >
+      {!loaded && <div className="absolute inset-0 animate-pulse bg-[#E3DED3]" aria-hidden="true" />}
+      <img
+        src={src}
+        alt={alt}
+        loading="lazy"
+        decoding="async"
+        onLoad={() => setLoaded(true)}
+        onError={() => setFailed(true)}
+        className={`h-full w-full object-cover transition-opacity duration-300 ${
+          loaded ? 'opacity-100' : 'opacity-0'
+        }`}
+      />
+    </div>
+  );
+});
+
+interface ProductItemProps {
+  product: Product;
+  refName: string;
+  categoryLabel: string;
+  report: TranslationReport;
+  locale: 'fa' | 'en' | 'ar';
+  availabilityLabel: string;
+  isBusy: boolean;
+  onView: (product: Product) => void;
+  onToggleActive: (product: Product) => void;
+  onEdit: (product: Product) => void;
+  onDelete: (product: Product) => void;
+}
+
+const AdminProductRow = memo(function AdminProductRow({
+  product,
+  refName,
+  categoryLabel,
+  report,
+  locale,
+  availabilityLabel,
+  isBusy,
+  onView,
+  onToggleActive,
+  onEdit,
+  onDelete,
+}: ProductItemProps) {
+  return (
+    <tr className="border-b border-[#E5E1D8] last:border-b-0 hover:bg-[#FAF9F6]">
+      <td className="px-4 py-3">
+        <div className="flex items-center gap-3">
+          <AdminThumb
+            src={product.mainImageUrl}
+            alt={refName}
+            className="aspect-[4/5] w-11"
+            iconClassName="h-4 w-4"
+          />
+          <div className="min-w-0">
+            <p className="truncate font-semibold text-[#141413]">{refName}</p>
+            <p
+              dir="ltr"
+              className="tabular-nums mt-0.5 text-start font-mono text-[11px] text-[#6B655B]"
+            >
+              {product.sku}
+            </p>
+          </div>
+        </div>
+      </td>
+      <td className="px-4 py-3 text-[12px] text-[#4F4B44]">{categoryLabel}</td>
+      <td className="tabular-nums px-4 py-3 font-medium text-[#141413]">
+        {product.priceToman > 0 ? formatToman(product.priceToman, locale) : '—'}
+      </td>
+      <td
+        dir="ltr"
+        className="tabular-nums px-4 py-3 text-start font-medium text-[#141413]"
+      >
+        {product.priceUsd > 0 ? formatUsd(product.priceUsd, 'en') : '—'}
+      </td>
+      <td className="tabular-nums px-4 py-3 text-[#4F4B44]">
+        {formatNumber(product.stockQuantity, locale)}
+      </td>
+      <td className="px-4 py-3">
+        <TranslationStatusBadge report={report} />
+      </td>
+      <td className="px-4 py-3 text-[12px]">
+        <span
+          className={
+            product.isActive ? 'font-medium text-[#29432F]' : 'font-medium text-[#7A3530]'
+          }
+        >
+          {product.isActive
+            ? tr(locale, 'فعال', 'Active', 'نشط')
+            : tr(locale, 'غیرفعال', 'Inactive', 'غير نشط')}
+        </span>
+        <span className="mx-1.5 text-[#C2BCB0]">·</span>
+        <span className="text-[#58554F]">{availabilityLabel}</span>
+      </td>
+      <td className="px-4 py-3">
+        <div className="flex items-center justify-end gap-1.5">
+          <button
+            type="button"
+            onClick={() => onView(product)}
+            aria-label={tr(locale, 'مشاهده جزئیات', 'View details', 'عرض التفاصيل')}
+            title={tr(locale, 'مشاهده جزئیات', 'View details', 'عرض التفاصيل')}
+            className="inline-flex h-9 w-9 cursor-pointer items-center justify-center border border-[#D6D1C6] text-[#141413] hover:border-[#141413]"
+          >
+            <ExternalLink className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            disabled={isBusy}
+            onClick={() => onToggleActive(product)}
+            aria-label={
+              product.isActive
+                ? tr(locale, 'غیرفعال کردن', 'Deactivate', 'إيقاف')
+                : tr(locale, 'فعال کردن', 'Activate', 'تفعيل')
+            }
+            title={
+              product.isActive
+                ? tr(locale, 'غیرفعال کردن', 'Deactivate', 'إيقاف')
+                : tr(locale, 'فعال کردن', 'Activate', 'تفعيل')
+            }
+            className="inline-flex h-9 w-9 cursor-pointer items-center justify-center border border-[#D6D1C6] text-[#141413] hover:border-[#9C815D] disabled:opacity-40"
+          >
+            {product.isActive ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+          </button>
+          <button
+            type="button"
+            onClick={() => onEdit(product)}
+            aria-label={tr(locale, 'ویرایش', 'Edit', 'تعديل')}
+            title={tr(locale, 'ویرایش', 'Edit', 'تعديل')}
+            className="inline-flex h-9 w-9 cursor-pointer items-center justify-center border border-[#D6D1C6] text-[#141413] hover:border-[#141413]"
+          >
+            <Edit3 className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => onDelete(product)}
+            aria-label={tr(locale, 'حذف', 'Delete', 'حذف')}
+            title={tr(locale, 'حذف', 'Delete', 'حذف')}
+            className="inline-flex h-9 w-9 cursor-pointer items-center justify-center border border-[#D8B9B6] text-[#7A3530] hover:bg-[#FAF4F3]"
+          >
+            <Trash2 className="h-4 w-4" />
+          </button>
+        </div>
+      </td>
+    </tr>
+  );
+});
+
+const AdminProductCard = memo(function AdminProductCard({
+  product,
+  refName,
+  categoryLabel,
+  report,
+  locale,
+  availabilityLabel,
+  isBusy,
+  onView,
+  onToggleActive,
+  onEdit,
+  onDelete,
+}: ProductItemProps) {
+  return (
+    <article className="flex flex-col overflow-hidden border border-[#D6D1C6] bg-[#FFFFFF]">
+      <AdminThumb
+        src={product.mainImageUrl}
+        alt={refName}
+        className="aspect-[4/5] w-full border-x-0 border-t-0"
+        iconClassName="h-8 w-8"
+      />
+      <div className="flex flex-1 flex-col justify-between p-4">
+        <div className="space-y-2">
+          <div className="flex items-center justify-between gap-2 text-[11px] text-[#6B655B]">
+            <span dir="ltr" className="font-mono">
+              {product.sku}
+            </span>
+            <span
+              className={
+                product.isActive ? 'font-medium text-[#29432F]' : 'font-medium text-[#7A3530]'
+              }
+            >
+              {product.isActive
+                ? tr(locale, 'فعال', 'Active', 'نشط')
+                : tr(locale, 'غیرفعال', 'Inactive', 'غير نشط')}
+            </span>
+          </div>
+          <h3 className="text-[16px] font-semibold leading-[1.35] text-[#111111]">{refName}</h3>
+          <p className="text-[12px] text-[#58554F]">{categoryLabel}</p>
+          <TranslationStatusBadge report={report} />
+          <div className="mt-2 grid grid-cols-2 gap-2 border-t border-[#EFECE6] pt-2 text-[12px]">
+            <div>
+              <span className="block text-[10px] text-[#6B655B]">
+                {tr(locale, 'تومان', 'IRT', 'تومان')}
+              </span>
+              <span className="tabular-nums font-medium text-[#111111]">
+                {product.priceToman > 0 ? formatToman(product.priceToman, locale) : '—'}
+              </span>
+            </div>
+            <div>
+              <span className="block text-[10px] text-[#6B655B]">USD</span>
+              <span
+                dir="ltr"
+                className="tabular-nums block text-start font-medium text-[#111111]"
+              >
+                {product.priceUsd > 0 ? formatUsd(product.priceUsd, 'en') : '—'}
+              </span>
+            </div>
+          </div>
+          <p className="tabular-nums text-[12px] text-[#58554F]">
+            {tr(locale, 'موجودی', 'Stock', 'المخزون')}: {formatNumber(product.stockQuantity, locale)}{' '}
+            · {availabilityLabel}
+          </p>
+        </div>
+
+        <div className="mt-4 grid grid-cols-4 gap-2 border-t border-[#EFECE6] pt-3">
+          <button
+            type="button"
+            onClick={() => onView(product)}
+            className="inline-flex min-h-[42px] cursor-pointer items-center justify-center border border-[#D6D1C6] text-[#141413] hover:border-[#141413]"
+            aria-label={tr(locale, 'مشاهده جزئیات', 'Details', 'التفاصيل')}
+          >
+            <ExternalLink className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            disabled={isBusy}
+            onClick={() => onToggleActive(product)}
+            className="inline-flex min-h-[42px] cursor-pointer items-center justify-center border border-[#D6D1C6] text-[#141413] hover:border-[#9C815D] disabled:opacity-40"
+            aria-label={
+              product.isActive
+                ? tr(locale, 'غیرفعال کردن', 'Deactivate', 'إيقاف')
+                : tr(locale, 'فعال کردن', 'Activate', 'تفعيل')
+            }
+          >
+            {product.isActive ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+          </button>
+          <button
+            type="button"
+            onClick={() => onEdit(product)}
+            className="inline-flex min-h-[42px] cursor-pointer items-center justify-center border border-[#141413] bg-[#141413] text-[#FAF9F6]"
+            aria-label={tr(locale, 'ویرایش', 'Edit', 'تعديل')}
+          >
+            <Edit3 className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => onDelete(product)}
+            className="inline-flex min-h-[42px] cursor-pointer items-center justify-center border border-[#D8B9B6] text-[#7A3530] hover:bg-[#FAF4F3]"
+            aria-label={tr(locale, 'حذف', 'Delete', 'حذف')}
+          >
+            <Trash2 className="h-4 w-4" />
+          </button>
+        </div>
+      </div>
+    </article>
+  );
+});
 
 export function AdminProductsTab({
   products,
@@ -58,6 +350,8 @@ export function AdminProductsTab({
   error,
   onRefresh,
   onCatalogChanged,
+  onProductSaved,
+  onProductDeleted,
 }: AdminProductsTabProps) {
   const { locale } = useLocale();
   const st = SHOP_TRANSLATIONS[locale];
@@ -152,58 +446,73 @@ export function AdminProductsTab({
     return list;
   }, [products, search, categoryFilter, statusFilter, translationFilter, sortBy, reportByProductId]);
 
-  const showToast = (type: 'ok' | 'err', text: string) => {
+  const showToast = useCallback((type: 'ok' | 'err', text: string) => {
     setToast({ type, text });
     window.setTimeout(() => setToast(null), 3500);
-  };
+  }, []);
 
-  const getCategoryLabel = (product: Product): string => {
-    const main = categoryMap.get(product.categoryId);
-    const sub = product.subcategoryId ? categoryMap.get(product.subcategoryId) : undefined;
-    if (main && sub) {
-      return `${getAdminReferenceText(main.name, locale, main.slug)} / ${getAdminReferenceText(sub.name, locale, sub.slug)}`;
-    }
-    if (main) return getAdminReferenceText(main.name, locale, main.slug);
-    return '—';
-  };
+  const getCategoryLabel = useCallback(
+    (product: Product): string => {
+      const main = categoryMap.get(product.categoryId);
+      const sub = product.subcategoryId ? categoryMap.get(product.subcategoryId) : undefined;
+      if (main && sub) {
+        return `${getAdminReferenceText(main.name, locale, main.slug)} / ${getAdminReferenceText(sub.name, locale, sub.slug)}`;
+      }
+      if (main) return getAdminReferenceText(main.name, locale, main.slug);
+      return '—';
+    },
+    [categoryMap, locale]
+  );
 
-  const handleToggleActive = async (product: Product) => {
-    setBusyId(product.id);
-    try {
-      await productsService.setActive(product, !product.isActive);
-      await Promise.all([onRefresh(), onCatalogChanged()]);
-      showToast(
-        'ok',
-        !product.isActive
-          ? tr(locale, 'فرش دوباره فعال شد.', 'Carpet re-activated.', 'تم إعادة تفعيل السجادة.')
-          : tr(locale, 'فرش موقتاً غیرفعال شد.', 'Carpet temporarily deactivated.', 'تم إيقاف السجادة مؤقتاً.')
-      );
-    } catch (err) {
-      showToast(
-        'err',
-        formatAdminFirestoreError(
-          err,
-          locale,
-          tr(
+  const handleToggleActive = useCallback(
+    async (product: Product) => {
+      setBusyId(product.id);
+      try {
+        const nextActive = !product.isActive;
+        await productsService.setActive(product, nextActive);
+        onProductSaved?.({ ...product, isActive: nextActive });
+        void Promise.all([onRefresh(), onCatalogChanged()]);
+        showToast(
+          'ok',
+          nextActive
+            ? tr(locale, 'فرش دوباره فعال شد.', 'Carpet re-activated.', 'تم إعادة تفعيل السجادة.')
+            : tr(
+                locale,
+                'فرش موقتاً غیرفعال شد.',
+                'Carpet temporarily deactivated.',
+                'تم إيقاف السجادة مؤقتاً.'
+              )
+        );
+      } catch (err) {
+        showToast(
+          'err',
+          formatAdminFirestoreError(
+            err,
             locale,
-            'خطا در تغییر وضعیت نمایش فرش.',
-            'Failed to update product visibility.',
-            'تعذر تحديث حالة ظهور السجادة.'
+            tr(
+              locale,
+              'خطا در تغییر وضعیت نمایش فرش.',
+              'Failed to update product visibility.',
+              'تعذر تحديث حالة ظهور السجادة.'
+            )
           )
-        )
-      );
-    } finally {
-      setBusyId(null);
-    }
-  };
+        );
+      } finally {
+        setBusyId(null);
+      }
+    },
+    [locale, onCatalogChanged, onProductSaved, onRefresh, showToast]
+  );
 
   const handleConfirmDelete = async () => {
     if (!deleteTarget) return;
-    setBusyId(deleteTarget.id);
+    const deletedId = deleteTarget.id;
+    setBusyId(deletedId);
     try {
       await productsService.remove(deleteTarget);
       setDeleteTarget(null);
-      await Promise.all([onRefresh(), onCatalogChanged()]);
+      onProductDeleted?.(deletedId);
+      void Promise.all([onRefresh(), onCatalogChanged()]);
       showToast(
         'ok',
         tr(
@@ -231,25 +540,43 @@ export function AdminProductsTab({
     setFormOpen(false);
   }, []);
 
-  const handleSaved = async (_product: Product, isNew: boolean) => {
-    await Promise.all([onRefresh(), onCatalogChanged()]);
-    showToast(
-      'ok',
-      isNew
-        ? tr(
-            locale,
-            'فرش جدید با موفقیت در Firestore ثبت شد.',
-            'New carpet saved to Firestore.',
-            'تم حفظ السجادة الجديدة في Firestore.'
-          )
-        : tr(
-            locale,
-            'تغییرات فرش در Firestore ذخیره شد.',
-            'Carpet changes saved to Firestore.',
-            'تم حفظ تعديلات السجادة في Firestore.'
-          )
-    );
-  };
+  const handleViewProduct = useCallback((product: Product) => {
+    setDetailProduct(product);
+  }, []);
+
+  const handleEditProduct = useCallback((product: Product) => {
+    setEditing(product);
+    setFormOpen(true);
+  }, []);
+
+  const handleRequestDelete = useCallback((product: Product) => {
+    setDeleteTarget(product);
+  }, []);
+
+  const handleSaved = useCallback(
+    async (product: Product, isNew: boolean) => {
+      // Immediately hydrate Admin list and storefront catalog before background sync completes
+      onProductSaved?.(product);
+      void Promise.all([onRefresh(), onCatalogChanged()]);
+      showToast(
+        'ok',
+        isNew
+          ? tr(
+              locale,
+              'فرش جدید با موفقیت در Firestore ثبت شد.',
+              'New carpet saved to Firestore.',
+              'تم حفظ السجادة الجديدة في Firestore.'
+            )
+          : tr(
+              locale,
+              'تغییرات فرش در Firestore ذخیره شد.',
+              'Carpet changes saved to Firestore.',
+              'تم حفظ تعديلات السجادة في Firestore.'
+            )
+      );
+    },
+    [locale, onCatalogChanged, onProductSaved, onRefresh, showToast]
+  );
 
   return (
     <div className="space-y-6">
@@ -561,128 +888,22 @@ export function AdminProductsTab({
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredProducts.map((product) => {
-                    const refName = getAdminReferenceText(product.name, locale, product.sku);
-                    const report = reportByProductId.get(product.id)!;
-                    return (
-                      <tr
-                        key={product.id}
-                        className="border-b border-[#E5E1D8] last:border-b-0 hover:bg-[#FAF9F6]"
-                      >
-                        <td className="px-4 py-3">
-                          <div className="flex items-center gap-3">
-                            {product.mainImageUrl ? (
-                              <img
-                                src={product.mainImageUrl}
-                                alt={refName}
-                                className="h-14 w-11 shrink-0 border border-[#D9D5CC] object-cover"
-                              />
-                            ) : (
-                              <div className="flex h-14 w-11 shrink-0 items-center justify-center border border-[#D9D5CC] bg-[#ECE9E2] text-[#7A7368]">
-                                <ImageOff className="h-4 w-4" />
-                              </div>
-                            )}
-                            <div className="min-w-0">
-                              <p className="truncate font-semibold text-[#141413]">{refName}</p>
-                              <p
-                                dir="ltr"
-                                className="tabular-nums mt-0.5 text-start font-mono text-[11px] text-[#6B655B]"
-                              >
-                                {product.sku}
-                              </p>
-                            </div>
-                          </div>
-                        </td>
-                        <td className="px-4 py-3 text-[12px] text-[#4F4B44]">
-                          {getCategoryLabel(product)}
-                        </td>
-                        <td className="tabular-nums px-4 py-3 font-medium text-[#141413]">
-                          {product.priceToman > 0 ? formatToman(product.priceToman, locale) : '—'}
-                        </td>
-                        <td
-                          dir="ltr"
-                          className="tabular-nums px-4 py-3 text-start font-medium text-[#141413]"
-                        >
-                          {product.priceUsd > 0 ? formatUsd(product.priceUsd, 'en') : '—'}
-                        </td>
-                        <td className="tabular-nums px-4 py-3 text-[#4F4B44]">
-                          {formatNumber(product.stockQuantity, locale)}
-                        </td>
-                        <td className="px-4 py-3">
-                          <TranslationStatusBadge report={report} />
-                        </td>
-                        <td className="px-4 py-3 text-[12px]">
-                          <span
-                            className={
-                              product.isActive
-                                ? 'font-medium text-[#29432F]'
-                                : 'font-medium text-[#7A3530]'
-                            }
-                          >
-                            {product.isActive
-                              ? tr(locale, 'فعال', 'Active', 'نشط')
-                              : tr(locale, 'غیرفعال', 'Inactive', 'غير نشط')}
-                          </span>
-                          <span className="mx-1.5 text-[#C2BCB0]">·</span>
-                          <span className="text-[#58554F]">
-                            {st.shop.availability[product.availability]}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3">
-                          <div className="flex items-center justify-end gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => setDetailProduct(product)}
-                              aria-label={tr(locale, 'مشاهده جزئیات', 'View details', 'عرض التفاصيل')}
-                              title={tr(locale, 'مشاهده جزئیات', 'View details', 'عرض التفاصيل')}
-                              className="inline-flex h-9 w-9 cursor-pointer items-center justify-center border border-[#D6D1C6] text-[#141413] hover:border-[#141413]"
-                            >
-                              <ExternalLink className="h-4 w-4" />
-                            </button>
-                            <button
-                              type="button"
-                              disabled={busyId === product.id}
-                              onClick={() => void handleToggleActive(product)}
-                              aria-label={
-                                product.isActive
-                                  ? tr(locale, 'غیرفعال کردن', 'Deactivate', 'إيقاف')
-                                  : tr(locale, 'فعال کردن', 'Activate', 'تفعيل')
-                              }
-                              title={
-                                product.isActive
-                                  ? tr(locale, 'غیرفعال کردن', 'Deactivate', 'إيقاف')
-                                  : tr(locale, 'فعال کردن', 'Activate', 'تفعيل')
-                              }
-                              className="inline-flex h-9 w-9 cursor-pointer items-center justify-center border border-[#D6D1C6] text-[#141413] hover:border-[#9C815D] disabled:opacity-40"
-                            >
-                              {product.isActive ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditing(product);
-                                setFormOpen(true);
-                              }}
-                              aria-label={tr(locale, 'ویرایش', 'Edit', 'تعديل')}
-                              title={tr(locale, 'ویرایش', 'Edit', 'تعديل')}
-                              className="inline-flex h-9 w-9 cursor-pointer items-center justify-center border border-[#D6D1C6] text-[#141413] hover:border-[#141413]"
-                            >
-                              <Edit3 className="h-4 w-4" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setDeleteTarget(product)}
-                              aria-label={tr(locale, 'حذف', 'Delete', 'حذف')}
-                              title={tr(locale, 'حذف', 'Delete', 'حذف')}
-                              className="inline-flex h-9 w-9 cursor-pointer items-center justify-center border border-[#D8B9B6] text-[#7A3530] hover:bg-[#FAF4F3]"
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
+                  {filteredProducts.map((product) => (
+                    <AdminProductRow
+                      key={product.id}
+                      product={product}
+                      refName={getAdminReferenceText(product.name, locale, product.sku)}
+                      categoryLabel={getCategoryLabel(product)}
+                      report={reportByProductId.get(product.id)!}
+                      locale={locale}
+                      availabilityLabel={st.shop.availability[product.availability]}
+                      isBusy={busyId === product.id}
+                      onView={handleViewProduct}
+                      onToggleActive={handleToggleActive}
+                      onEdit={handleEditProduct}
+                      onDelete={handleRequestDelete}
+                    />
+                  ))}
                 </tbody>
               </table>
             </div>
@@ -694,122 +915,22 @@ export function AdminProductsTab({
               viewMode === 'table' ? 'md:hidden' : ''
             }`}
           >
-            {filteredProducts.map((product) => {
-              const refName = getAdminReferenceText(product.name, locale, product.sku);
-              const report = reportByProductId.get(product.id)!;
-              return (
-                <article
-                  key={product.id}
-                  className="flex flex-col overflow-hidden border border-[#D6D1C6] bg-[#FFFFFF]"
-                >
-                  <div className="aspect-[4/5] w-full bg-[#ECE9E2]">
-                    {product.mainImageUrl ? (
-                      <img
-                        src={product.mainImageUrl}
-                        alt={refName}
-                        className="h-full w-full object-cover"
-                      />
-                    ) : (
-                      <div className="flex h-full w-full items-center justify-center text-[#7A7368]">
-                        <ImageOff className="h-8 w-8" />
-                      </div>
-                    )}
-                  </div>
-                  <div className="flex flex-1 flex-col justify-between p-4">
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between gap-2 text-[11px] text-[#6B655B]">
-                        <span dir="ltr" className="font-mono">
-                          {product.sku}
-                        </span>
-                        <span
-                          className={
-                            product.isActive
-                              ? 'font-medium text-[#29432F]'
-                              : 'font-medium text-[#7A3530]'
-                          }
-                        >
-                          {product.isActive
-                            ? tr(locale, 'فعال', 'Active', 'نشط')
-                            : tr(locale, 'غیرفعال', 'Inactive', 'غير نشط')}
-                        </span>
-                      </div>
-                      <h3 className="text-[16px] font-semibold leading-[1.35] text-[#111111]">
-                        {refName}
-                      </h3>
-                      <p className="text-[12px] text-[#58554F]">{getCategoryLabel(product)}</p>
-                      <TranslationStatusBadge report={report} />
-                      <div className="mt-2 grid grid-cols-2 gap-2 border-t border-[#EFECE6] pt-2 text-[12px]">
-                        <div>
-                          <span className="block text-[10px] text-[#6B655B]">
-                            {tr(locale, 'تومان', 'IRT', 'تومان')}
-                          </span>
-                          <span className="tabular-nums font-medium text-[#111111]">
-                            {product.priceToman > 0 ? formatToman(product.priceToman, locale) : '—'}
-                          </span>
-                        </div>
-                        <div>
-                          <span className="block text-[10px] text-[#6B655B]">USD</span>
-                          <span
-                            dir="ltr"
-                            className="tabular-nums block text-start font-medium text-[#111111]"
-                          >
-                            {product.priceUsd > 0 ? formatUsd(product.priceUsd, 'en') : '—'}
-                          </span>
-                        </div>
-                      </div>
-                      <p className="tabular-nums text-[12px] text-[#58554F]">
-                        {tr(locale, 'موجودی', 'Stock', 'المخزون')}:{' '}
-                        {formatNumber(product.stockQuantity, locale)} ·{' '}
-                        {st.shop.availability[product.availability]}
-                      </p>
-                    </div>
-
-                    <div className="mt-4 grid grid-cols-4 gap-2 border-t border-[#EFECE6] pt-3">
-                      <button
-                        type="button"
-                        onClick={() => setDetailProduct(product)}
-                        className="inline-flex min-h-[42px] cursor-pointer items-center justify-center border border-[#D6D1C6] text-[#141413] hover:border-[#141413]"
-                        aria-label={tr(locale, 'مشاهده جزئیات', 'Details', 'التفاصيل')}
-                      >
-                        <ExternalLink className="h-4 w-4" />
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busyId === product.id}
-                        onClick={() => void handleToggleActive(product)}
-                        className="inline-flex min-h-[42px] cursor-pointer items-center justify-center border border-[#D6D1C6] text-[#141413] hover:border-[#9C815D] disabled:opacity-40"
-                        aria-label={
-                          product.isActive
-                            ? tr(locale, 'غیرفعال کردن', 'Deactivate', 'إيقاف')
-                            : tr(locale, 'فعال کردن', 'Activate', 'تفعيل')
-                        }
-                      >
-                        {product.isActive ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditing(product);
-                          setFormOpen(true);
-                        }}
-                        className="inline-flex min-h-[42px] cursor-pointer items-center justify-center border border-[#141413] bg-[#141413] text-[#FAF9F6]"
-                        aria-label={tr(locale, 'ویرایش', 'Edit', 'تعديل')}
-                      >
-                        <Edit3 className="h-4 w-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setDeleteTarget(product)}
-                        className="inline-flex min-h-[42px] cursor-pointer items-center justify-center border border-[#D8B9B6] text-[#7A3530] hover:bg-[#FAF4F3]"
-                        aria-label={tr(locale, 'حذف', 'Delete', 'حذف')}
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    </div>
-                  </div>
-                </article>
-              );
-            })}
+            {filteredProducts.map((product) => (
+              <AdminProductCard
+                key={product.id}
+                product={product}
+                refName={getAdminReferenceText(product.name, locale, product.sku)}
+                categoryLabel={getCategoryLabel(product)}
+                report={reportByProductId.get(product.id)!}
+                locale={locale}
+                availabilityLabel={st.shop.availability[product.availability]}
+                isBusy={busyId === product.id}
+                onView={handleViewProduct}
+                onToggleActive={handleToggleActive}
+                onEdit={handleEditProduct}
+                onDelete={handleRequestDelete}
+              />
+            ))}
           </div>
         </>
       )}
