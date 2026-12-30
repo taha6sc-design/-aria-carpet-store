@@ -70,6 +70,9 @@ const ALLOWED_ADMIN_EMAILS = new Set<string>([PRIMARY_ADMIN_EMAIL, ...extraAdmin
 const PORT = Number(process.env.PORT || 3000);
 const UPLOAD_DIR = path.resolve(process.cwd(), 'data', 'quote-uploads');
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB
+const CLOUDINARY_FOLDER_ROOT = 'aria-carpet/products';
+const SAFE_PRODUCT_ID_PATTERN = /^[A-Za-z0-9_-]{8,128}$/;
+const SAFE_CLOUDINARY_PUBLIC_ID_PATTERN = /^aria-carpet\\/products\\/([A-Za-z0-9_-]{8,128})\\/([A-Za-z0-9_-]{8,128})$/;
 const FILE_ID_PATTERN = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\.(jpg|png|webp)$/;
 
 fs.mkdirSync(UPLOAD_DIR, { recursive: true, mode: 0o700 });
@@ -356,7 +359,31 @@ async function startServer() {
   const cloudinaryCloudName = (process.env.CLOUDINARY_CLOUD_NAME ?? '').trim();
   const cloudinaryApiKey = (process.env.CLOUDINARY_API_KEY ?? '').trim();
   const cloudinaryApiSecret = (process.env.CLOUDINARY_API_SECRET ?? '').trim();
-
+  const productImageRateBuckets = new Map<string, number[]>();
+  const PRODUCT_IMAGE_RATE_WINDOW_MS = 5 * 60 * 1000;
+  const PRODUCT_IMAGE_RATE_MAX_REQUESTS = 60;
+  function isCloudinaryConfigured(): boolean {
+    return Boolean(cloudinaryCloudName && cloudinaryApiKey && cloudinaryApiSecret);
+  }
+  function checkProductImageRateLimit(adminUid: string): boolean {
+    const now = Date.now();
+    const recent = (productImageRateBuckets.get(adminUid) ?? []).filter(ts => now - ts < PRODUCT_IMAGE_RATE_WINDOW_MS);
+    if (recent.length >= PRODUCT_IMAGE_RATE_MAX_REQUESTS) { productImageRateBuckets.set(adminUid, recent); return false; }
+    recent.push(now); productImageRateBuckets.set(adminUid, recent);
+    if (productImageRateBuckets.size > 200) {
+      for (const [uid, timestamps] of productImageRateBuckets.entries()) {
+        const fresh = timestamps.filter(ts => now - ts < PRODUCT_IMAGE_RATE_WINDOW_MS);
+        if (!fresh.length) productImageRateBuckets.delete(uid); else productImageRateBuckets.set(uid, fresh);
+      }
+    }
+    return true;
+  }
+  function classifyCloudinaryUpstreamError(status: number): { status: number; error: string } {
+    if (status === 401 || status === 403) return { status: 502, error: 'CLOUDINARY_AUTH_FAILED' };
+    if (status === 429) return { status: 429, error: 'CLOUDINARY_RATE_LIMITED' };
+    if (status === 400 || status === 413) return { status: 400, error: 'CLOUDINARY_INVALID_REQUEST' };
+    return { status: 502, error: 'CLOUDINARY_UPSTREAM_ERROR' };
+  }
   function signCloudinaryParams(params: Record<string, string>): string {
     const canonical = Object.keys(params)
       .sort()
@@ -365,23 +392,26 @@ async function startServer() {
     return crypto.createHash('sha1').update(canonical + cloudinaryApiSecret).digest('hex');
   }
 
+  app.get('/api/admin/product-images/status', requireAdmin, (_req, res) => {
+    res.json({ configured: isCloudinaryConfigured() });
+  });
+
   app.post(
     '/api/admin/product-images/upload',
     requireAdmin,
     express.raw({ type: ['image/jpeg', 'image/png', 'image/webp'], limit: MAX_IMAGE_BYTES }),
     async (req, res) => {
-      const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
-      if (!checkUploadRateLimit(clientIp)) {
-        res.status(429).json({ error: 'UPLOAD_RATE_LIMITED' });
-        return;
+      const adminUid = String(res.locals.adminUid ?? '');
+      if (!adminUid || !checkProductImageRateLimit(adminUid)) {
+        res.status(429).json({ error: 'UPLOAD_RATE_LIMITED' }); return;
       }
-      if (!cloudinaryCloudName || !cloudinaryApiKey || !cloudinaryApiSecret) {
+      if (!isCloudinaryConfigured()) {
         res.status(503).json({ error: 'CLOUDINARY_NOT_CONFIGURED' });
         return;
       }
 
       const productId = String(req.headers['x-product-id'] ?? '').trim();
-      if (!/^[A-Za-z0-9_-]{1,128}$/.test(productId)) {
+      if (!SAFE_PRODUCT_ID_PATTERN.test(productId)) {
         res.status(400).json({ error: 'INVALID_PRODUCT_ID' });
         return;
       }
@@ -400,7 +430,7 @@ async function startServer() {
         return;
       }
 
-      const folder = `aria-carpet/products/${productId}`;
+      const folder = `${CLOUDINARY_FOLDER_ROOT}/${productId}`;
       const publicId = crypto.randomUUID();
       const timestamp = Math.floor(Date.now() / 1000).toString();
       const signedParams = { folder, public_id: publicId, timestamp };
@@ -421,7 +451,7 @@ async function startServer() {
 
         const upstream = await fetch(
           `https://api.cloudinary.com/v1_1/${encodeURIComponent(cloudinaryCloudName)}/image/upload`,
-          { method: 'POST', body: form }
+          { method: 'POST', body: form, signal: AbortSignal.timeout(35_000) }
         );
         const payload = await upstream.json().catch(() => ({})) as {
           public_id?: string;
@@ -429,22 +459,31 @@ async function startServer() {
           error?: { message?: string };
         };
         if (!upstream.ok || !payload.public_id || !payload.secure_url) {
-          console.error('Cloudinary product upload rejected:', upstream.status, payload.error?.message ?? 'unknown');
-          res.status(502).json({ error: 'CLOUDINARY_UPLOAD_FAILED' });
-          return;
+          const classified = classifyCloudinaryUpstreamError(upstream.status);
+          console.error('Cloudinary product upload rejected:', upstream.status);
+          res.status(classified.status).json({ error: classified.error }); return;
         }
-
+        const expectedPrefix = `${folder}/`;
+        const returnedAssetId = payload.public_id.startsWith(expectedPrefix) ? payload.public_id.slice(expectedPrefix.length) : '';
+        let parsedSecureUrl: URL | null = null;
+        try { parsedSecureUrl = new URL(payload.secure_url); } catch { parsedSecureUrl = null; }
+        if (!/^[A-Za-z0-9_-]{8,128}$/.test(returnedAssetId) || !parsedSecureUrl ||
+            parsedSecureUrl.protocol !== 'https:' || parsedSecureUrl.hostname !== 'res.cloudinary.com') {
+          console.error('Cloudinary product upload returned an invalid asset reference.');
+          res.status(502).json({ error: 'CLOUDINARY_INVALID_RESPONSE' }); return;
+        }
         res.status(201).json({
-          id: payload.public_id.split('/').pop(),
-          url: payload.secure_url,
+          id: returnedAssetId,
+          url: parsedSecureUrl.toString(),
           storagePath: `cloudinary:${payload.public_id}`,
           fileName,
           mimeType: contentType,
           sizeBytes: req.body.length,
         });
       } catch (err) {
-        console.error('Cloudinary product upload failed:', err instanceof Error ? err.message : 'unknown');
-        res.status(502).json({ error: 'CLOUDINARY_UPLOAD_FAILED' });
+        const timedOut = err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
+        console.error('Cloudinary product upload failed:', timedOut ? 'timeout' : 'upstream error');
+        res.status(timedOut ? 504 : 502).json({ error: timedOut ? 'CLOUDINARY_TIMEOUT' : 'CLOUDINARY_UPLOAD_FAILED' });
       }
     }
   );
@@ -454,20 +493,27 @@ async function startServer() {
     requireAdmin,
     express.json({ limit: '4kb' }),
     async (req, res) => {
-      if (!cloudinaryCloudName || !cloudinaryApiKey || !cloudinaryApiSecret) {
-        res.status(503).json({ error: 'CLOUDINARY_NOT_CONFIGURED' });
-        return;
+      const adminUid = String(res.locals.adminUid ?? '');
+      if (!adminUid || !checkProductImageRateLimit(adminUid)) {
+        res.status(429).json({ error: 'DELETE_RATE_LIMITED' }); return;
+      }
+      if (!isCloudinaryConfigured()) {
+        res.status(503).json({ error: 'CLOUDINARY_NOT_CONFIGURED' }); return;
+      }
+      const productId = typeof req.body?.productId === 'string' ? req.body.productId.trim() : '';
+      if (!SAFE_PRODUCT_ID_PATTERN.test(productId)) {
+        res.status(400).json({ error: 'INVALID_PRODUCT_ID' }); return;
       }
       const storagePath = typeof req.body?.storagePath === 'string' ? req.body.storagePath : '';
-      const prefix = 'cloudinary:aria-carpet/products/';
+      const prefix = `cloudinary:${CLOUDINARY_FOLDER_ROOT}/`;
       if (!storagePath.startsWith(prefix)) {
         res.status(400).json({ error: 'INVALID_IMAGE_ID' });
         return;
       }
       const publicId = storagePath.slice('cloudinary:'.length);
-      if (!/^aria-carpet\/products\/[A-Za-z0-9_-]{1,128}\/[A-Za-z0-9_-]{1,128}$/.test(publicId)) {
-        res.status(400).json({ error: 'INVALID_IMAGE_ID' });
-        return;
+      const publicIdMatch = SAFE_CLOUDINARY_PUBLIC_ID_PATTERN.exec(publicId);
+      if (!publicIdMatch || publicIdMatch[1] !== productId) {
+        res.status(400).json({ error: 'INVALID_IMAGE_ID' }); return;
       }
 
       const timestamp = Math.floor(Date.now() / 1000).toString();
@@ -480,18 +526,20 @@ async function startServer() {
         form.append('signature', signature);
         const upstream = await fetch(
           `https://api.cloudinary.com/v1_1/${encodeURIComponent(cloudinaryCloudName)}/image/destroy`,
-          { method: 'POST', body: form }
+          { method: 'POST', body: form, signal: AbortSignal.timeout(20_000) }
         );
         const payload = await upstream.json().catch(() => ({})) as { result?: string };
         if (!upstream.ok || (payload.result !== 'ok' && payload.result !== 'not found')) {
+          const classified = classifyCloudinaryUpstreamError(upstream.status);
           console.error('Cloudinary product delete rejected:', upstream.status);
-          res.status(502).json({ error: 'CLOUDINARY_DELETE_FAILED' });
+          res.status(classified.status).json({ error: upstream.status === 429 ? 'DELETE_RATE_LIMITED' : 'CLOUDINARY_DELETE_FAILED' });
           return;
         }
         res.status(204).end();
       } catch (err) {
-        console.error('Cloudinary product delete failed:', err instanceof Error ? err.message : 'unknown');
-        res.status(502).json({ error: 'CLOUDINARY_DELETE_FAILED' });
+        const timedOut = err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
+        console.error('Cloudinary product delete failed:', timedOut ? 'timeout' : 'upstream error');
+        res.status(timedOut ? 504 : 502).json({ error: timedOut ? 'CLOUDINARY_TIMEOUT' : 'CLOUDINARY_DELETE_FAILED' });
       }
     }
   );
