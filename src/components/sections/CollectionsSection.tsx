@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { AlertCircle, ArrowUpLeft, ArrowUpRight, RefreshCw } from 'lucide-react';
+import { DEFAULT_HOMEPAGE_SEED } from '../../data/homepageSeed';
 import { useStore } from '../../context/StoreContext';
 import { useLocale } from '../../i18n/LocaleContext';
 import type { HomepageBranchItem } from '../../types/commerce';
@@ -47,6 +48,7 @@ export function CollectionsSection() {
   const { locale, dir, formatNumber } = useLocale();
   const {
     homepageContent,
+    homepageContentExists,
     homepageContentLoading,
     homepageContentError,
     refreshHomepageContent,
@@ -55,7 +57,12 @@ export function CollectionsSection() {
   const [selectedBranch, setSelectedBranch] = useState<HomepageBranchItem | null>(null);
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
 
-  const branches = homepageContent?.branches ?? null;
+  // Use baseline editorial collections ONLY when no CMS document exists yet in Firestore.
+  const branches =
+    homepageContent?.branches ??
+    (!homepageContentLoading && !homepageContentError && !homepageContentExists
+      ? DEFAULT_HOMEPAGE_SEED.branches
+      : null);
 
   const enabledItems = useMemo(
     () => (branches ? getVisibleBranches(branches.items) : []),

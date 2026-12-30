@@ -44,7 +44,7 @@ export interface CleanupImagesResult {
   failed: { storagePath: string; error: string }[];
 }
 export function isCloudinaryStoragePath(storagePath: string): boolean {
-  return storagePath.startsWith(CLOUDINARY_PREFIX);
+  return storagePath.startsWith(CLOUDINARY_PRODUCT_PREFIX);
 }
 export interface ProductInput {
   sku: string;
