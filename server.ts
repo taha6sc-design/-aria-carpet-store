@@ -350,6 +350,152 @@ async function startServer() {
     res.json({ status: 'ok' });
   });
 
+  // ---------------------------------------------------------------------------
+  // Admin Product Images (Cloudinary)
+  // ---------------------------------------------------------------------------
+  const cloudinaryCloudName = (process.env.CLOUDINARY_CLOUD_NAME ?? '').trim();
+  const cloudinaryApiKey = (process.env.CLOUDINARY_API_KEY ?? '').trim();
+  const cloudinaryApiSecret = (process.env.CLOUDINARY_API_SECRET ?? '').trim();
+
+  function signCloudinaryParams(params: Record<string, string>): string {
+    const canonical = Object.keys(params)
+      .sort()
+      .map((key) => `${key}=${params[key]}`)
+      .join('&');
+    return crypto.createHash('sha1').update(canonical + cloudinaryApiSecret).digest('hex');
+  }
+
+  app.post(
+    '/api/admin/product-images/upload',
+    requireAdmin,
+    express.raw({ type: ['image/jpeg', 'image/png', 'image/webp'], limit: MAX_IMAGE_BYTES }),
+    async (req, res) => {
+      const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+      if (!checkUploadRateLimit(clientIp)) {
+        res.status(429).json({ error: 'UPLOAD_RATE_LIMITED' });
+        return;
+      }
+      if (!cloudinaryCloudName || !cloudinaryApiKey || !cloudinaryApiSecret) {
+        res.status(503).json({ error: 'CLOUDINARY_NOT_CONFIGURED' });
+        return;
+      }
+
+      const productId = String(req.headers['x-product-id'] ?? '').trim();
+      if (!/^[A-Za-z0-9_-]{1,128}$/.test(productId)) {
+        res.status(400).json({ error: 'INVALID_PRODUCT_ID' });
+        return;
+      }
+
+      const contentType = String(req.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
+      if (!MIME_TO_EXT[contentType] || !Buffer.isBuffer(req.body) || req.body.length === 0) {
+        res.status(400).json({ error: 'INVALID_IMAGE_FILE' });
+        return;
+      }
+      if (req.body.length > MAX_IMAGE_BYTES) {
+        res.status(413).json({ error: 'IMAGE_TOO_LARGE' });
+        return;
+      }
+      if (detectImageMime(req.body) !== contentType) {
+        res.status(400).json({ error: 'IMAGE_CONTENT_MISMATCH' });
+        return;
+      }
+
+      const folder = `aria-carpet/products/${productId}`;
+      const publicId = crypto.randomUUID();
+      const timestamp = Math.floor(Date.now() / 1000).toString();
+      const signedParams = { folder, public_id: publicId, timestamp };
+      const signature = signCloudinaryParams(signedParams);
+      const rawName = typeof req.headers['x-file-name'] === 'string'
+        ? req.headers['x-file-name']
+        : 'carpet-image';
+      const fileName = sanitizeDisplayFileName(rawName, MIME_TO_EXT[contentType]);
+
+      try {
+        const form = new FormData();
+        form.append('file', new Blob([new Uint8Array(req.body)], { type: contentType }), fileName);
+        form.append('api_key', cloudinaryApiKey);
+        form.append('timestamp', timestamp);
+        form.append('folder', folder);
+        form.append('public_id', publicId);
+        form.append('signature', signature);
+
+        const upstream = await fetch(
+          `https://api.cloudinary.com/v1_1/${encodeURIComponent(cloudinaryCloudName)}/image/upload`,
+          { method: 'POST', body: form }
+        );
+        const payload = await upstream.json().catch(() => ({})) as {
+          public_id?: string;
+          secure_url?: string;
+          error?: { message?: string };
+        };
+        if (!upstream.ok || !payload.public_id || !payload.secure_url) {
+          console.error('Cloudinary product upload rejected:', upstream.status, payload.error?.message ?? 'unknown');
+          res.status(502).json({ error: 'CLOUDINARY_UPLOAD_FAILED' });
+          return;
+        }
+
+        res.status(201).json({
+          id: payload.public_id.split('/').pop(),
+          url: payload.secure_url,
+          storagePath: `cloudinary:${payload.public_id}`,
+          fileName,
+          mimeType: contentType,
+          sizeBytes: req.body.length,
+        });
+      } catch (err) {
+        console.error('Cloudinary product upload failed:', err instanceof Error ? err.message : 'unknown');
+        res.status(502).json({ error: 'CLOUDINARY_UPLOAD_FAILED' });
+      }
+    }
+  );
+
+  app.delete(
+    '/api/admin/product-images',
+    requireAdmin,
+    express.json({ limit: '4kb' }),
+    async (req, res) => {
+      if (!cloudinaryCloudName || !cloudinaryApiKey || !cloudinaryApiSecret) {
+        res.status(503).json({ error: 'CLOUDINARY_NOT_CONFIGURED' });
+        return;
+      }
+      const storagePath = typeof req.body?.storagePath === 'string' ? req.body.storagePath : '';
+      const prefix = 'cloudinary:aria-carpet/products/';
+      if (!storagePath.startsWith(prefix)) {
+        res.status(400).json({ error: 'INVALID_IMAGE_ID' });
+        return;
+      }
+      const publicId = storagePath.slice('cloudinary:'.length);
+      if (!/^aria-carpet\/products\/[A-Za-z0-9_-]{1,128}\/[A-Za-z0-9_-]{1,128}$/.test(publicId)) {
+        res.status(400).json({ error: 'INVALID_IMAGE_ID' });
+        return;
+      }
+
+      const timestamp = Math.floor(Date.now() / 1000).toString();
+      const signature = signCloudinaryParams({ public_id: publicId, timestamp });
+      try {
+        const form = new FormData();
+        form.append('public_id', publicId);
+        form.append('api_key', cloudinaryApiKey);
+        form.append('timestamp', timestamp);
+        form.append('signature', signature);
+        const upstream = await fetch(
+          `https://api.cloudinary.com/v1_1/${encodeURIComponent(cloudinaryCloudName)}/image/destroy`,
+          { method: 'POST', body: form }
+        );
+        const payload = await upstream.json().catch(() => ({})) as { result?: string };
+        if (!upstream.ok || (payload.result !== 'ok' && payload.result !== 'not found')) {
+          console.error('Cloudinary product delete rejected:', upstream.status);
+          res.status(502).json({ error: 'CLOUDINARY_DELETE_FAILED' });
+          return;
+        }
+        res.status(204).end();
+      } catch (err) {
+        console.error('Cloudinary product delete failed:', err instanceof Error ? err.message : 'unknown');
+        res.status(502).json({ error: 'CLOUDINARY_DELETE_FAILED' });
+      }
+    }
+  );
+
   app.post(
     '/api/quote-images/upload',
     express.raw({
