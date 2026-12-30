@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { AlertCircle, ArrowDownLeft, ArrowDownRight, Pause, Play, RefreshCw } from 'lucide-react';
+import heroPosterImg from '../../assets/images/hero_persian_carpet_interior_1798335746576.jpg';
+import { DEFAULT_HOMEPAGE_SEED } from '../../data/homepageSeed';
 import { useStore } from '../../context/StoreContext';
 import { useLocale } from '../../i18n/LocaleContext';
 import { isHeroBannerVisible, resolveCmsText } from '../../utils/homepageVisibility';
@@ -43,6 +45,7 @@ export function HeroSection() {
   const { locale, dir } = useLocale();
   const {
     homepageContent,
+    homepageContentExists,
     homepageContentLoading,
     homepageContentError,
     refreshHomepageContent,
@@ -51,7 +54,13 @@ export function HeroSection() {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [isPaused, setIsPaused] = useState(false);
 
-  const hero = homepageContent?.hero ?? null;
+  // Use the bundled editorial hero ONLY when no CMS document exists yet in Firestore.
+  // Any saved/published admin configuration (including status: 'inactive') always takes precedence.
+  const hero =
+    homepageContent?.hero ??
+    (!homepageContentLoading && !homepageContentError && !homepageContentExists
+      ? { ...DEFAULT_HOMEPAGE_SEED.hero, imageUrl: heroPosterImg }
+      : null);
   const videoUrl = hero?.videoUrl?.trim() ?? '';
   const imageUrl = hero?.imageUrl?.trim() ?? '';
 

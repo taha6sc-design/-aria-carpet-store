@@ -1,4 +1,5 @@
 import { AlertCircle, ArrowLeft, ArrowRight, RefreshCw } from 'lucide-react';
+import { DEFAULT_HOMEPAGE_SEED } from '../../data/homepageSeed';
 import { useStore } from '../../context/StoreContext';
 import { useLocale } from '../../i18n/LocaleContext';
 import {
@@ -20,22 +21,31 @@ export function FeaturedProductsSection() {
     catalogProductsError,
     refreshCatalog,
     homepageContent,
+    homepageContentExists,
     homepageContentLoading,
     homepageContentError,
     refreshHomepageContent,
   } = useStore();
   const ArrowIcon = dir === 'rtl' ? ArrowLeft : ArrowRight;
 
-  const featured = homepageContent?.featured ?? null;
+  const publishedFeatured = homepageContent?.featured ?? null;
+  const usingInitialDefaults =
+    !publishedFeatured && !homepageContentLoading && !homepageContentError && !homepageContentExists;
+  const featured = publishedFeatured ?? (usingInitialDefaults ? DEFAULT_HOMEPAGE_SEED.featured : null);
 
-  if (featured && !featured.enabled) {
+  if (publishedFeatured && !publishedFeatured.enabled) {
     return null;
   }
 
-  // Strictly show only manually selected products in their exact configured order (no random fallback)
-  const visibleProducts = featured
-    ? selectCuratedFeaturedProducts(featured.productIds, catalogProducts)
-    : [];
+  // Strictly honor manual admin curation whenever homepageContent exists in Firestore.
+  // Only before initial CMS setup, showcase up to 4 real active products (featured first, never demo items).
+  const visibleProducts = publishedFeatured
+    ? selectCuratedFeaturedProducts(publishedFeatured.productIds, catalogProducts)
+    : usingInitialDefaults
+      ? [...catalogProducts]
+          .sort((a, b) => Number(b.featured) - Number(a.featured) || b.createdAt.localeCompare(a.createdAt))
+          .slice(0, 4)
+      : [];
 
   const isLoading = homepageContentLoading || catalogLoading;
   const hasLoadError = Boolean(

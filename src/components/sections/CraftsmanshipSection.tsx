@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { AlertCircle, RefreshCw } from 'lucide-react';
+import { DEFAULT_HOMEPAGE_SEED } from '../../data/homepageSeed';
 import { useStore } from '../../context/StoreContext';
 import { useLocale } from '../../i18n/LocaleContext';
 import { getVisibleCriteria, resolveCmsText } from '../../utils/homepageVisibility';
@@ -13,13 +14,19 @@ export function CraftsmanshipSection() {
   const { locale, formatNumber } = useLocale();
   const {
     homepageContent,
+    homepageContentExists,
     homepageContentLoading,
     homepageContentError,
     refreshHomepageContent,
   } = useStore();
   const [activeIndex, setActiveIndex] = useState(0);
 
-  const criteria = homepageContent?.criteria ?? null;
+  // Use baseline editorial criteria ONLY when no CMS document exists yet in Firestore.
+  const criteria =
+    homepageContent?.criteria ??
+    (!homepageContentLoading && !homepageContentError && !homepageContentExists
+      ? DEFAULT_HOMEPAGE_SEED.criteria
+      : null);
   const visibleItems = useMemo(
     () => (criteria ? getVisibleCriteria(criteria.items) : []),
     [criteria]

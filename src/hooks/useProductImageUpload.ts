@@ -111,38 +111,128 @@ export function formatProductUploadError(
   const rawMsg = err instanceof Error ? err.message.toLowerCase() : '';
   const suffix = code ? ` (${code})` : '';
 
-  if (code === 'storage/unauthorized' || code === 'storage/unauthenticated') {
+  if (
+    code === 'storage/unauthorized' ||
+    code === 'storage/unauthenticated' ||
+    code === 'http_401' ||
+    code === 'http_403'
+  ) {
     return {
       code,
       message: `${tr(
         locale,
-        'آپلود تصویر رد شد. لطفاً از حساب مدیر خارج و دوباره وارد شوید و قوانین Firebase Storage (storage.rules) را بررسی کنید.',
-        'Upload denied. Please re-sign in as admin and verify Firebase Storage rules (storage.rules).',
-        'رُفض رفع الصورة. يرجى إعادة تسجيل الدخول كمدير والتحقق من قواعد Firebase Storage.'
+        'آپلود تصویر رد شد. لطفاً از حساب مدیر خارج و دوباره وارد شوید و سطح دسترسی حساب مدیر را بررسی کنید.',
+        'Upload denied. Please re-sign in as admin and verify administrator permissions.',
+        'رُفض رفع الصورة. يرجى إعادة تسجيل الدخول كمدير والتحقق من صلاحيات المدير.'
       )}${suffix}`,
     };
   }
 
-  if (code === 'storage/quota-exceeded') {
+  if (code === 'cloudinary_not_configured' || code === 'http_503') {
     return {
       code,
       message: `${tr(
         locale,
-        'سهمیه فضای ذخیره‌سازی Firebase Storage پر شده است.',
-        'Firebase Storage quota has been exceeded.',
-        'تم تجاوز حصة التخزين في Firebase Storage.'
+        'سرویس آپلود Cloudinary روی سرور هنوز تنظیم نشده است (متغیرهای محیطی سرور کامل نیستند).',
+        'Cloudinary upload service is not yet configured on the server.',
+        'خدمة رفع Cloudinary غير مُهيأة بعد على الخادم.'
       )}${suffix}`,
     };
   }
 
-  if (code === 'storage/retry-limit-exceeded') {
+  if (code === 'cloudinary_auth_failed') {
     return {
       code,
       message: `${tr(
         locale,
-        'زمان آپلود به پایان رسید. اتصال اینترنت، تنظیمات CORS سطل Storage و فعال بودن Firebase Storage را بررسی کرده و دوباره تلاش کنید.',
-        'Upload timed out. Verify your network, Firebase Storage bucket CORS policy, and retry.',
-        'انتهت مهلة الرفع. تحقق من الاتصال وإعدادات CORS لحاوية Storage وأعد المحاولة.'
+        'احراز هویت سرور در Cloudinary ناموفق بود. تنظیمات سرور را بررسی کنید.',
+        'Server authentication with Cloudinary failed. Verify server credentials.',
+        'فشل تحقق الخادم مع Cloudinary. يرجى مراجعة إعدادات الخادم.'
+      )}${suffix}`,
+    };
+  }
+
+  if (code === 'storage/quota-exceeded' || code === 'cloudinary_quota_exceeded') {
+    return {
+      code,
+      message: `${tr(
+        locale,
+        'سهمیه فضای ذخیره‌سازی Cloudinary پر شده است.',
+        'Cloudinary storage quota has been exceeded.',
+        'تم تجاوز حصة التخزين في Cloudinary.'
+      )}${suffix}`,
+    };
+  }
+
+  if (
+    code === 'upload_rate_limited' ||
+    code === 'delete_rate_limited' ||
+    code === 'cloudinary_rate_limited' ||
+    code === 'http_429'
+  ) {
+    return {
+      code,
+      message: `${tr(
+        locale,
+        'تعداد درخواست‌های تصویر موقتاً زیاد بوده است. چند لحظه صبر کنید و دوباره تلاش کنید.',
+        'Too many image requests. Please wait a moment and try again.',
+        'عدد طلبات الصور مرتفع مؤقتاً. يرجى الانتظار قليلاً والمحاولة مجدداً.'
+      )}${suffix}`,
+    };
+  }
+
+  if (
+    code === 'invalid_image_type' ||
+    code === 'invalid_image_file' ||
+    code === 'image_content_mismatch'
+  ) {
+    return {
+      code,
+      message: `${tr(
+        locale,
+        'فرمت یا محتوای تصویر نامعتبر است. فقط تصاویر سالم JPG، PNG یا WEBP مجاز هستند.',
+        'Invalid image format or content. Only valid JPG, PNG, or WEBP images are allowed.',
+        'صيغة أو محتوى الصورة غير صالح. يُسمح فقط بصور JPG أو PNG أو WEBP السليمة.'
+      )}${suffix}`,
+    };
+  }
+
+  if (code === 'invalid_image_size' || code === 'image_too_large' || code === 'http_413') {
+    return {
+      code,
+      message: `${tr(
+        locale,
+        'حجم تصویر بیش از سقف مجاز (۵ مگابایت) است.',
+        'Image exceeds the 5 MB maximum upload size.',
+        'يتجاوز حجم الصورة الحد الأقصى المسموح به (5 ميجابايت).'
+      )}${suffix}`,
+    };
+  }
+
+  if (
+    code === 'invalid_product_id' ||
+    code === 'invalid_image_id' ||
+    code === 'image_product_mismatch'
+  ) {
+    return {
+      code,
+      message: `${tr(
+        locale,
+        'شناسه محصول یا تصویر نامعتبر است و عملیات مجاز نشد.',
+        'Invalid product or image identifier; the request was rejected.',
+        'معرّف المنتج أو الصورة غير صالح؛ تم رفض العملية.'
+      )}${suffix}`,
+    };
+  }
+
+  if (code === 'storage/retry-limit-exceeded' || code === 'cloudinary_timeout') {
+    return {
+      code,
+      message: `${tr(
+        locale,
+        'زمان آپلود تصویر به پایان رسید. اتصال اینترنت را بررسی کرده و دوباره تلاش کنید.',
+        'Image upload timed out. Check your connection and try again.',
+        'انتهت مهلة رفع الصورة. تحقق من الاتصال بالإنترنت وأعد المحاولة.'
       )}${suffix}`,
     };
   }
@@ -159,25 +249,23 @@ export function formatProductUploadError(
     };
   }
 
-  if (
-    code === 'storage/bucket-not-found' ||
-    code === 'storage/project-not-found' ||
-    rawMsg.includes('bucket')
-  ) {
+  if (code === 'cloudinary_delete_failed') {
     return {
       code,
       message: `${tr(
         locale,
-        'سطل ذخیره‌سازی Firebase Storage یافت نشد یا هنوز فعال نشده است.',
-        'Firebase Storage bucket was not found or is not yet enabled.',
-        'لم يتم العثور على حاوية Firebase Storage أو لم يتم تفعيلها بعد.'
+        'حذف تصویر از Cloudinary انجام نشد. لطفاً دوباره تلاش کنید.',
+        'Failed to delete image from Cloudinary. Please try again.',
+        'تعذر حذف الصورة من Cloudinary. يرجى المحاولة مجدداً.'
       )}${suffix}`,
     };
   }
 
   if (
+    code === 'upload_network_error' ||
+    code === 'cloudinary_upload_failed' ||
+    code === 'http_502' ||
     code === 'storage/unknown' ||
-    rawMsg.includes('cors') ||
     rawMsg.includes('failed to fetch') ||
     rawMsg.includes('network')
   ) {
@@ -185,9 +273,9 @@ export function formatProductUploadError(
       code,
       message: `${tr(
         locale,
-        'خطای شبکه یا CORS در ارتباط با Firebase Storage. مطمئن شوید دامنه سایت در تنظیمات CORS سطل Storage مجاز شده است.',
-        'Network or CORS error contacting Firebase Storage. Ensure your origin is allowed in the bucket CORS configuration.',
-        'خطأ في الشبكة أو CORS مع Firebase Storage. تأكد من السماح بنطاق الموقع في إعدادات CORS.'
+        'ارتباط با سرویس آپلود تصویر (Cloudinary) برقرار نشد. اتصال اینترنت را بررسی کرده و دوباره تلاش کنید.',
+        'Could not reach the Cloudinary image upload service. Please check your connection and retry.',
+        'تعذر الاتصال بخدمة رفع الصور (Cloudinary). يرجى التحقق من الاتصال والمحاولة مجدداً.'
       )}${suffix}`,
     };
   }
@@ -344,7 +432,7 @@ export function useProductImageUpload({
 
         if (!isMountedRef.current || controller.signal.aborted || productIdRef.current !== activeProductId) {
           if (uploaded.storagePath) {
-            void cleanupOrphanProductImages([uploaded.storagePath]);
+            void cleanupOrphanProductImages([uploaded.storagePath], activeProductId);
           }
           return;
         }
@@ -581,23 +669,48 @@ export function useProductImageUpload({
   const discardSessionUploads = useCallback(() => {
     abortAllActive();
     revokeAllPreviews();
+    const activeProductId = productIdRef.current;
     const orphans = [...sessionUploadedPathsRef.current];
     sessionUploadedPathsRef.current = [];
     removedStoragePathsRef.current = [];
     setQueue([]);
     setBannerError(null);
     if (orphans.length > 0) {
-      void cleanupOrphanProductImages(orphans);
+      void cleanupOrphanProductImages(orphans, activeProductId).then((result) => {
+        if (result.failed.length > 0) {
+          console.error('[ProductImageUpload] discard cleanup failed:', {
+            productId: activeProductId,
+            failed: result.failed,
+          });
+        }
+      });
     }
   }, [abortAllActive, revokeAllPreviews]);
 
   const commitSession = useCallback(async () => {
+    const activeProductId = productIdRef.current;
     const toDelete = [...removedStoragePathsRef.current];
     sessionUploadedPathsRef.current = [];
     removedStoragePathsRef.current = [];
     setDirty(false);
     if (toDelete.length > 0) {
-      await cleanupOrphanProductImages(toDelete);
+      const result = await cleanupOrphanProductImages(toDelete, activeProductId);
+      if (result.failed.length > 0) {
+        console.error('[ProductImageUpload] commit cleanup failed:', {
+          productId: activeProductId,
+          failed: result.failed,
+        });
+        if (isMountedRef.current) {
+          setBannerError(
+            tr(
+              localeRef.current,
+              'محصول ذخیره شد، اما حذف برخی تصاویر قدیمی از Cloudinary ناموفق بود.',
+              'Product saved, but deleting some old Cloudinary images failed.',
+              'تم حفظ المنتج، لكن تعذر حذف بعض الصور القديمة من Cloudinary.'
+            )
+          );
+        }
+      }
     }
   }, []);
 
