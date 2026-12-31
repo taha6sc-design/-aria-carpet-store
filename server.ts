@@ -1183,7 +1183,7 @@ async function startServer() {
                 '- In "ar", use strictly standard Arabic letters (never Persian-specific letters such as پ چ ژ گ ک ی, and never Persian digits ۰۱۲۳۴۵۶۷۸۹; use standard Western digits 0-9).',
                 '- Keep brand names, product codes, and numeric specs accurate.',
                 '- Preserve concise, editorial luxury tone without adding extra marketing claims.',
-              ].join('\\n'),
+              ].join('\n'),
               responseMimeType: 'application/json',
               responseSchema: {
                 type: Type.OBJECT,
