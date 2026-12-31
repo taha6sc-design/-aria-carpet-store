@@ -6,7 +6,7 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import { getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth, type DecodedIdToken } from 'firebase-admin/auth';
 import { FieldValue, getFirestore, type Firestore } from 'firebase-admin/firestore';
-import { GoogleGenAI } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 
 dotenv.config();
 
@@ -206,8 +206,15 @@ async function requireAdmin(req: Request, res: Response, next: NextFunction): Pr
 }
 
 // ---------------------------------------------------------------------------
-// Server-side Product Translation Helper (Gemini Interactions API)
+// Server-side Product Translation Helper (Gemini GenerateContent API)
 // ---------------------------------------------------------------------------
+const GEMINI_TRANSLATION_MODEL = 'gemini-helium';
+const GEMINI_TRANSLATION_PER_ATTEMPT_TIMEOUT_MS = 18_000;
+const GEMINI_TRANSLATION_TOTAL_BUDGET_MS = 23_000;
+const GEMINI_TRANSLATION_MAX_ATTEMPTS = 3;
+const GEMINI_TRANSLATION_BASE_DELAY_MS = 600;
+const GEMINI_TRANSLATION_MAX_DELAY_MS = 2_000;
+
 let cachedGeminiClient: GoogleGenAI | null = null;
 let cachedGeminiKey = '';
 
@@ -218,10 +225,97 @@ function getGeminiClient(): GoogleGenAI | null {
     cachedGeminiKey = apiKey;
     cachedGeminiClient = new GoogleGenAI({
       apiKey,
-      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+      httpOptions: {
+        headers: { 'User-Agent': 'aistudio-build' },
+        retryOptions: { attempts: 1 },
+      },
     });
   }
   return cachedGeminiClient;
+}
+
+function getGeminiErrorStatus(err: unknown): number {
+  if (typeof err !== 'object' || err === null) return NaN;
+  const record = err as { status?: unknown; code?: unknown; response?: { status?: unknown } };
+  const status = Number(record.status ?? record.response?.status ?? record.code);
+  return Number.isFinite(status) ? status : NaN;
+}
+
+function isGeminiTimeoutError(err: unknown): boolean {
+  if (!err) return false;
+  if (err instanceof Error) {
+    const name = err.name.toLowerCase();
+    const msg = err.message.toLowerCase();
+    if (name === 'timeouterror' || name === 'aborterror') return true;
+    if (msg.includes('timed out') || msg.includes('timeout') ||
+        msg.includes('deadline_exceeded') || msg.includes('aborted')) return true;
+  }
+  return getGeminiErrorStatus(err) === 504;
+}
+
+function isPermanentGeminiQuotaError(err: unknown): boolean {
+  const msg = (err instanceof Error ? err.message : String(err ?? '')).toLowerCase();
+
+  // Per-minute/RPM limits are transient even when Gemini describes them as
+  // "quota exceeded". Daily, billing, and exhausted-plan limits are permanent.
+  if (/per[- ]minute|requests?\s+per\s+minute|\brpm\b/.test(msg)) return false;
+
+  return [
+    'per day', 'daily quota', 'quota limit',
+    'billing', 'insufficient quota', 'limit: 0', 'free_tier',
+  ].some((marker) => msg.includes(marker)) ||
+    (msg.includes('quota exceeded') && !msg.includes('per minute'));
+}
+
+function isTransientGeminiError(err: unknown): boolean {
+  if (isGeminiTimeoutError(err)) return true;
+  const status = getGeminiErrorStatus(err);
+  if (status === 429 && isPermanentGeminiQuotaError(err)) return false;
+  if (status === 429 || status === 500 || status === 502 || status === 503 || status === 504) return true;
+  const msg = (err instanceof Error ? err.message : String(err ?? '')).toLowerCase();
+  return msg.includes('unavailable') || msg.includes('overloaded') ||
+    msg.includes('rate limit') || msg.includes('too many requests') ||
+    msg.includes('high demand') || msg.includes('econnreset') ||
+    msg.includes('etimedout') || msg.includes('fetch failed');
+}
+
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function runWithGeminiRetry<T>(
+  operation: (attemptTimeoutMs: number) => Promise<T>,
+  options: {
+    maxAttempts?: number;
+    perAttemptTimeoutMs?: number;
+    totalBudgetMs?: number;
+    baseDelayMs?: number;
+    maxDelayMs?: number;
+  } = {}
+): Promise<T> {
+  const maxAttempts = options.maxAttempts ?? GEMINI_TRANSLATION_MAX_ATTEMPTS;
+  const perAttemptTimeoutMs = options.perAttemptTimeoutMs ?? GEMINI_TRANSLATION_PER_ATTEMPT_TIMEOUT_MS;
+  const totalBudgetMs = options.totalBudgetMs ?? GEMINI_TRANSLATION_TOTAL_BUDGET_MS;
+  const baseDelayMs = options.baseDelayMs ?? GEMINI_TRANSLATION_BASE_DELAY_MS;
+  const maxDelayMs = options.maxDelayMs ?? GEMINI_TRANSLATION_MAX_DELAY_MS;
+  const deadline = Date.now() + totalBudgetMs;
+  let lastError: unknown;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const remainingMs = deadline - Date.now();
+    if (remainingMs <= 1_000) throw lastError ?? new Error('Gemini translation request timed out before retry.');
+    try {
+      return await operation(Math.min(perAttemptTimeoutMs, remainingMs));
+    } catch (err) {
+      lastError = err;
+      if (attempt >= maxAttempts || !isTransientGeminiError(err)) throw err;
+      const expDelay = Math.min(maxDelayMs, baseDelayMs * 2 ** (attempt - 1));
+      const waitMs = Math.min(maxDelayMs, expDelay + Math.floor(Math.random() * 200));
+      if (Date.now() + waitMs + 1_000 >= deadline) throw err;
+      await sleepMs(waitMs);
+    }
+  }
+  throw lastError ?? new Error('Gemini translation failed after retries.');
 }
 
 const translateRateBuckets = new Map<string, number[]>();
@@ -296,43 +390,26 @@ function validateTranslatedPair(
 }
 
 function classifyGeminiError(err: unknown): { status: number; code: string; message: string } {
-  const rawStatus =
-    typeof err === 'object' && err !== null && 'status' in err
-      ? Number((err as { status?: unknown }).status)
-      : NaN;
+  const rawStatus = getGeminiErrorStatus(err);
   const msg = err instanceof Error ? err.message : String(err ?? '');
   const lower = msg.toLowerCase();
 
-  if (
-    rawStatus === 429 ||
-    lower.includes('resource_exhausted') ||
-    lower.includes('quota') ||
-    lower.includes('rate limit')
-  ) {
-    return {
-      status: 429,
-      code: 'TRANSLATION_QUOTA_EXCEEDED',
-      message: 'Translation quota or rate limit exceeded. Please try again later.',
-    };
+  if (isGeminiTimeoutError(err)) {
+    return { status: 504, code: 'TRANSLATION_TIMEOUT', message: 'Translation service timed out. Please retry shortly.' };
   }
-  if (
-    rawStatus === 401 ||
-    rawStatus === 403 ||
-    lower.includes('api_key_invalid') ||
-    lower.includes('permission_denied') ||
-    lower.includes('invalid api key')
-  ) {
-    return {
-      status: 502,
-      code: 'TRANSLATION_AUTH_FAILED',
-      message: 'Translation service credentials were rejected by the upstream API.',
-    };
+  if (rawStatus === 429 || lower.includes('resource_exhausted') ||
+      lower.includes('quota') || lower.includes('rate limit')) {
+    return { status: 429, code: 'TRANSLATION_QUOTA_EXCEEDED', message: 'Translation quota or rate limit exceeded. Please try again later.' };
   }
-  return {
-    status: 502,
-    code: 'TRANSLATION_FAILED',
-    message: 'Translation request failed upstream. Please retry.',
-  };
+  if (rawStatus === 503 || lower.includes('unavailable') ||
+      lower.includes('overloaded') || lower.includes('high demand')) {
+    return { status: 503, code: 'TRANSLATION_UNAVAILABLE', message: 'Translation service is temporarily busy. Please retry shortly.' };
+  }
+  if (rawStatus === 401 || rawStatus === 403 || lower.includes('api_key_invalid') ||
+      lower.includes('permission_denied') || lower.includes('invalid api key')) {
+    return { status: 502, code: 'TRANSLATION_AUTH_FAILED', message: 'Translation service credentials were rejected by the upstream API.' };
+  }
+  return { status: 502, code: 'TRANSLATION_FAILED', message: 'Translation request failed upstream. Please retry.' };
 }
 
 async function startServer() {
@@ -1086,43 +1163,47 @@ async function startServer() {
       }
 
       const pairSchema = {
-        type: 'OBJECT',
+        type: Type.OBJECT,
         properties: {
-          en: { type: 'STRING' },
-          ar: { type: 'STRING' },
+          en: { type: Type.STRING },
+          ar: { type: Type.STRING },
         },
         required: ['en', 'ar'],
       };
 
       try {
-        const response = await ai.models.generateContent({
-          model: 'gemini-helium',
-          contents: JSON.stringify(source),
-          config: {
-            systemInstruction: [
-              'You are a luxury Persian carpet catalog translator for ARIA CARPET.',
-              'Translate each Persian (FA) product field faithfully into natural, refined English (en) and Modern Standard Arabic (ar).',
-              'Rules:',
-              '- For any empty input string "", return "" for both "en" and "ar".',
-              '- Do NOT convert, mention, or invent prices or currencies.',
-              '- In "en", use strictly Latin script (no Persian or Arabic letters).',
-              '- In "ar", use strictly standard Arabic letters (never Persian-specific letters such as پ چ ژ گ ک ی).',
-              '- Keep brand names, product codes, and numeric specs accurate.',
-              '- Preserve concise, editorial luxury tone without adding extra marketing claims.',
-            ].join('\n'),
-            responseMimeType: 'application/json',
-            responseSchema: {
-              type: 'OBJECT',
-              properties: {
-                name: pairSchema,
-                description: pairSchema,
-                material: pairSchema,
-                color: pairSchema,
+        const response = await runWithGeminiRetry((attemptTimeoutMs) =>
+          ai.models.generateContent({
+            model: GEMINI_TRANSLATION_MODEL,
+            contents: JSON.stringify(source),
+            config: {
+              abortSignal: AbortSignal.timeout(attemptTimeoutMs),
+              thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+              systemInstruction: [
+                'You are a luxury Persian carpet catalog translator for ARIA CARPET.',
+                'Translate each Persian (FA) product field faithfully into natural, refined English (en) and Modern Standard Arabic (ar).',
+                'Rules:',
+                '- For any empty input string "", return "" for both "en" and "ar".',
+                '- Do NOT convert, mention, or invent prices or currencies.',
+                '- In "en", use strictly Latin script (no Persian or Arabic letters).',
+                '- In "ar", use strictly standard Arabic letters (never Persian-specific letters such as پ چ ژ گ ک ی, and never Persian digits ۰۱۲۳۴۵۶۷۸۹; use standard Western digits 0-9).',
+                '- Keep brand names, product codes, and numeric specs accurate.',
+                '- Preserve concise, editorial luxury tone without adding extra marketing claims.',
+              ].join('\n'),
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: Type.OBJECT,
+                properties: {
+                  name: pairSchema,
+                  description: pairSchema,
+                  material: pairSchema,
+                  color: pairSchema,
+                },
+                required: ['name', 'description', 'material', 'color'],
               },
-              required: ['name', 'description', 'material', 'color'],
             },
-          },
-        });
+          })
+        );
 
         const rawJson = response.text?.trim();
         if (!rawJson) {

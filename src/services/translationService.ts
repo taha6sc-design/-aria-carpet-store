@@ -26,6 +26,7 @@ export type TranslationErrorCode =
   | 'TRANSLATION_EMPTY_OUTPUT'
   | 'TRANSLATION_NETWORK_ERROR'
   | 'TRANSLATION_TIMEOUT'
+  | 'TRANSLATION_UNAVAILABLE'
   | 'TRANSLATION_FAILED';
 
 export class TranslationServiceError extends Error {
@@ -94,11 +95,14 @@ function normalizeErrorCode(raw: unknown, status: number): TranslationErrorCode 
     case 'TRANSLATION_AUTH_FAILED':
     case 'TRANSLATION_INVALID_OUTPUT':
     case 'TRANSLATION_EMPTY_OUTPUT':
+    case 'TRANSLATION_TIMEOUT':
+    case 'TRANSLATION_UNAVAILABLE':
     case 'TRANSLATION_FAILED':
       return raw;
     default:
       if (status === 429) return 'TRANSLATION_RATE_LIMITED';
-      if (status === 503) return 'TRANSLATION_NOT_CONFIGURED';
+      if (status === 504) return 'TRANSLATION_TIMEOUT';
+      if (status === 503) return 'TRANSLATION_UNAVAILABLE';
       return 'TRANSLATION_FAILED';
   }
 }
