@@ -1,12 +1,11 @@
 import { doc, getDoc, serverTimestamp, setDoc, Timestamp } from 'firebase/firestore';
 import {
   deleteObject,
-  getDownloadURL,
   ref as storageRef,
-  uploadBytes,
 } from 'firebase/storage';
 import { EMPTY_HOMEPAGE_CONTENT } from '../data/homepageSeed';
 import {
+  auth,
   db,
   handleFirestoreError,
   OperationType,
@@ -39,11 +38,6 @@ export const MAX_CRITERIA_ITEMS = 12;
 export const MAX_CRITERIA_DETAILS = 10;
 
 const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
-const MIME_TO_EXT: Record<string, string> = {
-  'image/jpeg': 'jpg',
-  'image/png': 'png',
-  'image/webp': 'webp',
-};
 
 const VALID_HERO_STATUSES: HomepageHeroStatus[] = ['active', 'scheduled', 'inactive'];
 const VALID_TONES: HomepageFrameTone[] = [
@@ -273,20 +267,28 @@ export async function uploadHomepageImage(
   const err = validateHomepageImageFile(file);
   if (err) throw new Error(err);
 
-  const ext = MIME_TO_EXT[file.type] ?? 'jpg';
-  const uuid =
-    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-      ? crypto.randomUUID()
-      : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-  const path = `homepage/${section}/${uuid}.${ext}`;
-  const fileRef = storageRef(storage, path);
+  const idToken = await auth.currentUser?.getIdToken();
+  if (!idToken) throw new Error('AUTH_REQUIRED');
 
-  await uploadBytes(fileRef, file, {
-    contentType: file.type,
-    cacheControl: 'public,max-age=31536000,immutable',
+  const response = await fetch('/api/admin/homepage-images/upload', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${idToken}`,
+      'Content-Type': file.type,
+      'X-Homepage-Section': section,
+    },
+    body: file,
+    signal: AbortSignal.timeout(45_000),
   });
-  const url = await getDownloadURL(fileRef);
-  return { url, storagePath: path };
+  const payload = (await response.json().catch(() => ({}))) as {
+    url?: string;
+    storagePath?: string;
+    error?: string;
+  };
+  if (!response.ok || !payload.url || !payload.storagePath) {
+    throw new Error(payload.error ?? 'CLOUDINARY_UPLOAD_FAILED');
+  }
+  return { url: payload.url, storagePath: payload.storagePath };
 }
 
 export async function deleteHomepageImage(storagePath: string): Promise<void> {

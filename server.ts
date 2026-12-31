@@ -641,6 +641,99 @@ async function startServer() {
   );
 
 
+  // ---------------------------------------------------------------------------
+  // Admin Homepage Images (Cloudinary — upload only; old assets are retained)
+  // ---------------------------------------------------------------------------
+  app.post(
+    '/api/admin/homepage-images/upload',
+    requireAdmin,
+    express.raw({ type: ['image/jpeg', 'image/png', 'image/webp'], limit: MAX_IMAGE_BYTES }),
+    async (req, res) => {
+      const adminUid = String(res.locals.adminUid ?? 'admin');
+      if (!checkAdminMediaRateLimit(adminUid)) {
+        res.status(429).json({ error: 'UPLOAD_RATE_LIMITED' });
+        return;
+      }
+      if (!isCloudinaryConfigured()) {
+        res.status(503).json({ error: 'CLOUDINARY_NOT_CONFIGURED' });
+        return;
+      }
+
+      const section = String(req.headers['x-homepage-section'] ?? '').trim();
+      if (!['hero', 'branches', 'criteria'].includes(section)) {
+        res.status(400).json({ error: 'INVALID_SECTION' });
+        return;
+      }
+
+      const contentType = String(req.headers['content-type'] ?? '')
+        .split(';')[0]
+        .trim()
+        .toLowerCase();
+      if (!MIME_TO_EXT[contentType] || !Buffer.isBuffer(req.body) || req.body.length === 0) {
+        res.status(400).json({ error: 'INVALID_IMAGE_FILE' });
+        return;
+      }
+      if (detectImageMime(req.body) !== contentType) {
+        res.status(400).json({ error: 'IMAGE_CONTENT_MISMATCH' });
+        return;
+      }
+
+      const folder = `aria-carpet/homepage/${section}`;
+      const publicId = crypto.randomUUID();
+      const timestamp = Math.floor(Date.now() / 1000).toString();
+      const signature = signCloudinaryParams({ folder, public_id: publicId, timestamp });
+
+      try {
+        const form = new FormData();
+        form.append(
+          'file',
+          new Blob([new Uint8Array(req.body)], { type: contentType }),
+          `${publicId}.${MIME_TO_EXT[contentType]}`
+        );
+        form.append('api_key', cloudinaryApiKey);
+        form.append('timestamp', timestamp);
+        form.append('folder', folder);
+        form.append('public_id', publicId);
+        form.append('signature', signature);
+
+        const upstream = await fetch(
+          `https://api.cloudinary.com/v1_1/${encodeURIComponent(cloudinaryCloudName)}/image/upload`,
+          { method: 'POST', body: form, signal: AbortSignal.timeout(35_000) }
+        );
+        const payload = (await upstream.json().catch(() => ({}))) as {
+          public_id?: string;
+          secure_url?: string;
+          error?: { message?: string };
+        };
+        if (
+          !upstream.ok ||
+          !payload.public_id?.startsWith(`${folder}/`) ||
+          !payload.secure_url?.startsWith('https://res.cloudinary.com/')
+        ) {
+          const classified = classifyCloudinaryUpstreamError(
+            upstream.status,
+            payload.error?.message ?? '',
+            'upload'
+          );
+          console.error('Cloudinary homepage upload rejected:', upstream.status, classified.code);
+          res.status(classified.httpStatus).json({ error: classified.code });
+          return;
+        }
+
+        res.status(201).json({
+          url: payload.secure_url,
+          storagePath: `cloudinary:${payload.public_id}`,
+        });
+      } catch (err) {
+        console.error(
+          'Cloudinary homepage upload failed:',
+          err instanceof Error ? err.name : 'unknown'
+        );
+        res.status(502).json({ error: 'CLOUDINARY_UPLOAD_FAILED' });
+      }
+    }
+  );
+
   app.post(
     '/api/quote-images/upload',
     express.raw({

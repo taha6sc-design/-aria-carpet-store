@@ -83,9 +83,9 @@ export function HomepageImageUploader({
           locale,
           tr(
             locale,
-            'بارگذاری تصویر ناموفق بود. قوانین Firebase Storage و اتصال اینترنت را بررسی کنید.',
-            'Image upload failed. Verify Firebase Storage rules and your connection.',
-            'فشل رفع الصورة. تحقق من قواعد Firebase Storage والاتصال بالإنترنت.'
+            'بارگذاری تصویر ناموفق بود. اتصال اینترنت را بررسی کنید و دوباره تلاش کنید.',
+            'Image upload failed. Check your connection and try again.',
+            'فشل رفع الصورة. تحقق من الاتصال وحاول مرة أخرى.'
           )
         )
       );
@@ -216,7 +216,7 @@ export function HomepageImageUploader({
             {tr(
               locale,
               'JPG، PNG یا WEBP — حداکثر ۵ مگابایت. می‌توانید فایل آپلود کنید یا نشانی مستقیم HTTPS وارد نمایید.',
-              'JPG, PNG, or WEBP — max 5 MB. Upload a file to Firebase Storage or paste an HTTPS URL.',
+              'JPG, PNG, or WEBP — max 5 MB. Upload a file or paste an HTTPS URL.',
               'JPG أو PNG أو WEBP — حد أقصى 5 ميغابايت. يمكنك رفع ملف أو لصق رابط HTTPS.'
             )}
           </p>
