@@ -1075,10 +1075,10 @@ async function startServer() {
       }
 
       const pairSchema = {
-        type: 'object',
+        type: 'OBJECT',
         properties: {
-          en: { type: 'string' },
-          ar: { type: 'string' },
+          en: { type: 'STRING' },
+          ar: { type: 'STRING' },
         },
         required: ['en', 'ar'],
       };
