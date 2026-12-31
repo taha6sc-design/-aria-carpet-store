@@ -255,10 +255,16 @@ function isGeminiTimeoutError(err: unknown): boolean {
 
 function isPermanentGeminiQuotaError(err: unknown): boolean {
   const msg = (err instanceof Error ? err.message : String(err ?? '')).toLowerCase();
+
+  // Per-minute/RPM limits are transient even when Gemini describes them as
+  // "quota exceeded". Daily, billing, and exhausted-plan limits are permanent.
+  if (/per[- ]minute|requests?\s+per\s+minute|\brpm\b/.test(msg)) return false;
+
   return [
-    'per day', 'daily quota', 'quota exceeded', 'quota limit',
+    'per day', 'daily quota', 'quota limit',
     'billing', 'insufficient quota', 'limit: 0', 'free_tier',
-  ].some((marker) => msg.includes(marker));
+  ].some((marker) => msg.includes(marker)) ||
+    (msg.includes('quota exceeded') && !msg.includes('per minute'));
 }
 
 function isTransientGeminiError(err: unknown): boolean {
