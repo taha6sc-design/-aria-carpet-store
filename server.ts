@@ -428,8 +428,8 @@ async function startServer() {
     requireAdmin,
     express.raw({ type: ['image/jpeg', 'image/png', 'image/webp'], limit: MAX_IMAGE_BYTES }),
     async (req, res) => {
-      const adminUid = String(res.locals.adminUid ?? 'admin');
-      if (!checkAdminMediaRateLimit(adminUid)) {
+      const adminUid = String(res.locals.adminUid ?? '');
+      if (!adminUid || !checkAdminMediaRateLimit(adminUid)) {
         res.status(429).json({ error: 'UPLOAD_RATE_LIMITED' });
         return;
       }
@@ -505,18 +505,29 @@ async function startServer() {
         }
 
         const expectedPrefix = `${folder}/`;
+        const returnedAssetId = payload.public_id.startsWith(expectedPrefix)
+          ? payload.public_id.slice(expectedPrefix.length)
+          : '';
+        let parsedSecureUrl: URL | null = null;
+        try {
+          parsedSecureUrl = new URL(payload.secure_url);
+        } catch {
+          parsedSecureUrl = null;
+        }
         if (
-          !payload.public_id.startsWith(expectedPrefix) ||
-          !payload.secure_url.startsWith('https://res.cloudinary.com/')
+          !/^[A-Za-z0-9_-]{8,128}$/.test(returnedAssetId) ||
+          !parsedSecureUrl ||
+          parsedSecureUrl.protocol !== 'https:' ||
+          parsedSecureUrl.hostname !== 'res.cloudinary.com'
         ) {
           console.error('Cloudinary upload returned unexpected asset coordinates');
-          res.status(502).json({ error: 'CLOUDINARY_UPLOAD_FAILED' });
+          res.status(502).json({ error: 'CLOUDINARY_INVALID_RESPONSE' });
           return;
         }
 
         res.status(201).json({
-          id: payload.public_id.slice(expectedPrefix.length),
-          url: payload.secure_url,
+          id: returnedAssetId,
+          url: parsedSecureUrl.toString(),
           storagePath: `cloudinary:${payload.public_id}`,
           fileName,
           mimeType: contentType,
@@ -541,8 +552,8 @@ async function startServer() {
     requireAdmin,
     express.json({ limit: '4kb' }),
     async (req, res) => {
-      const adminUid = String(res.locals.adminUid ?? 'admin');
-      if (!checkAdminMediaRateLimit(adminUid)) {
+      const adminUid = String(res.locals.adminUid ?? '');
+      if (!adminUid || !checkAdminMediaRateLimit(adminUid)) {
         res.status(429).json({ error: 'DELETE_RATE_LIMITED' });
         return;
       }
