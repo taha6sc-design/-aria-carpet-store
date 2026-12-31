@@ -1098,7 +1098,7 @@ async function startServer() {
               '- In "ar", use strictly standard Arabic letters (never Persian-specific letters such as پ چ ژ گ ک ی).',
               '- Keep brand names, product codes, and numeric specs accurate.',
               '- Preserve concise, editorial luxury tone without adding extra marketing claims.',
-            ].join('\\n'),
+            ].join('\n'),
             responseMimeType: 'application/json',
             responseSchema: {
               type: 'OBJECT',
