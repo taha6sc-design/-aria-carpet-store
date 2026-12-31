@@ -1027,7 +1027,7 @@ async function startServer() {
   });
 
   // ---------------------------------------------------------------------------
-  // Admin Product Auto-Translation (FA -> EN & AR via Gemini Interactions API)
+  // Admin Product Auto-Translation (FA -> EN & AR via Gemini GenerateContent API)
   // ---------------------------------------------------------------------------
   app.post(
     '/api/admin/translate-product',
@@ -1086,35 +1086,33 @@ async function startServer() {
       }
 
       const pairSchema = {
-        type: 'object',
+        type: 'OBJECT',
         properties: {
-          en: { type: 'string' },
-          ar: { type: 'string' },
+          en: { type: 'STRING' },
+          ar: { type: 'STRING' },
         },
         required: ['en', 'ar'],
       };
 
       try {
-        const interaction = await ai.interactions.create({
+        const response = await ai.models.generateContent({
           model: 'gemini-helium',
-          store: false,
-          system_instruction: [
-            'You are a luxury Persian carpet catalog translator for ARIA CARPET.',
-            'Translate each Persian (FA) product field faithfully into natural, refined English (en) and Modern Standard Arabic (ar).',
-            'Rules:',
-            '- For any empty input string "", return "" for both "en" and "ar".',
-            '- Do NOT convert, mention, or invent prices or currencies.',
-            '- In "en", use strictly Latin script (no Persian or Arabic letters).',
-            '- In "ar", use strictly standard Arabic letters (never Persian-specific letters such as پ چ ژ گ ک ی).',
-            '- Keep brand names, product codes, and numeric specs accurate.',
-            '- Preserve concise, editorial luxury tone without adding extra marketing claims.',
-          ].join('\n'),
-          input: JSON.stringify(source),
-          response_format: {
-            type: 'text',
-            mime_type: 'application/json',
-            schema: {
-              type: 'object',
+          contents: JSON.stringify(source),
+          config: {
+            systemInstruction: [
+              'You are a luxury Persian carpet catalog translator for ARIA CARPET.',
+              'Translate each Persian (FA) product field faithfully into natural, refined English (en) and Modern Standard Arabic (ar).',
+              'Rules:',
+              '- For any empty input string "", return "" for both "en" and "ar".',
+              '- Do NOT convert, mention, or invent prices or currencies.',
+              '- In "en", use strictly Latin script (no Persian or Arabic letters).',
+              '- In "ar", use strictly standard Arabic letters (never Persian-specific letters such as پ چ ژ گ ک ی).',
+              '- Keep brand names, product codes, and numeric specs accurate.',
+              '- Preserve concise, editorial luxury tone without adding extra marketing claims.',
+            ].join('\n'),
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: 'OBJECT',
               properties: {
                 name: pairSchema,
                 description: pairSchema,
@@ -1126,7 +1124,7 @@ async function startServer() {
           },
         });
 
-        const rawJson = interaction.output_text?.trim();
+        const rawJson = response.text?.trim();
         if (!rawJson) {
           res.status(502).json({
             error: 'TRANSLATION_EMPTY_OUTPUT',
