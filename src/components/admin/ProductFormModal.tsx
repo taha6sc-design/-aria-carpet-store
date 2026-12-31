@@ -157,6 +157,13 @@ function formatTranslationError(err: unknown, locale: Locale): string {
           'Translation quota or rate limit was reached. Product save was aborted; retry shortly or disable Auto-Translate.',
           'تم بلوغ حد طلبات خدمة الترجمة مؤقتاً. أُوقف الحفظ؛ أعد المحاولة لاحقاً أو أوقف الترجمة التلقائية.'
         );
+      case 'TRANSLATION_UNAVAILABLE':
+        return tr(
+          locale,
+          'سرویس ترجمه Gemini موقتاً شلوغ یا در دسترس نیست. اطلاعات محصول حذف نشده است؛ چند لحظه بعد دوباره ترجمه را اجرا کنید.',
+          'Gemini translation is temporarily busy or unavailable. Your product information has not been removed; please retry in a moment.',
+          'خدمة ترجمة Gemini مشغولة مؤقتاً أو غير متاحة. لم تُحذف بيانات المنتج؛ يرجى إعادة المحاولة بعد قليل.'
+        );
       case 'TRANSLATION_AUTH_FAILED':
         return tr(
           locale,
